@@ -895,8 +895,14 @@ AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, unitData)
                     SetPedCombatAttributes(officer, 2, true)  -- Able to driveby
                     SetPedCombatAttributes(officer, 3, true)  -- Can leave vehicles
                     SetPedCombatAttributes(officer, 5, true)  -- Always fight
+                    SetPedCombatAttributes(officer, 21, true) -- Can chase target on foot
                     SetPedCombatAttributes(officer, 22, true) -- Drag injured peds to safety
+                    SetPedCombatAttributes(officer, 28, true) -- Frustrated advance when LOS blocked
                     SetPedCombatAttributes(officer, 46, true) -- Fight armed peds
+                    SetPedCombatAttributes(officer, 67, true) -- Ignore brief blocked LOS weighting
+                    SetPedSeeingRange(officer, 150.0)
+                    SetPedHearingRange(officer, 120.0)
+                    SetPedIdRange(officer, 150.0)
                     SetPedCombatAbility(officer, 2)
                     SetPedAccuracy(officer, math.random(Config.officerAccuracyMin or 15, Config.officerAccuracyMax or 35))
                     SetPedFiringPattern(officer, 0xD6FF6D61)
@@ -2475,6 +2481,30 @@ Citizen.CreateThread(function()
 
                 for vehNetID, vehicleData in pairs(spawnedAirUnits) do
                     handleAirChaseBehavior(vehicleData, playerPed, vehNetID) -- Handles starting foot pursuits, or getting back into vehicles
+                end
+
+                -- Keep wanted search centre updated while a PD car or heli is actively tracking nearby
+                local pCoords = GetEntityCoords(playerPed)
+                local tracked = false
+                local groundRad = Config.groundTrackingRadius or 120.0
+                local heliRad = Config.heliTrackingRadius or 250.0
+
+                for _, vehicleData in pairs(spawnedVehicles) do
+                    if DoesEntityExist(vehicleData.vehicle) and #(pCoords - GetEntityCoords(vehicleData.vehicle)) <= groundRad then
+                        tracked = true
+                        break
+                    end
+                end
+                if not tracked then
+                    for _, vehicleData in pairs(spawnedHeliUnits) do
+                        if DoesEntityExist(vehicleData.vehicle) and #(pCoords - GetEntityCoords(vehicleData.vehicle)) <= heliRad then
+                            tracked = true
+                            break
+                        end
+                    end
+                end
+                if tracked then
+                    SetPlayerWantedCentrePosition(PlayerId(), pCoords.x, pCoords.y, pCoords.z)
                 end
 
             end

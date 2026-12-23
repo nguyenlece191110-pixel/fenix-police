@@ -230,7 +230,10 @@ Config.stolenVehicleCleanupTimer = 180
 
 -- PERFORMANCE / DETECTION --
 -- Max radius around the player to run line-of-sight cameraman detection for emergency vehicles/helis.
-Config.cameramanDetectRadius = 150.0
+Config.cameramanDetectRadius = 250.0
+-- Max distance where nearby PD cars / helis keep updating the wanted search centre
+Config.groundTrackingRadius = 120.0
+Config.heliTrackingRadius = 250.0
 
 -- Officer shooting accuracy range (0 - 100)
 Config.officerAccuracyMin = 15
