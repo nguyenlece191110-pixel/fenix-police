@@ -77,6 +77,12 @@ local isSurrendering = false
 local warrantedVehicles = {} -- [plate] = { expiresAt = ms, wantedLevel = int }
 local spawnedRoadblocks = {} -- list of { vehicle = veh, officers = {...}, stinger = obj, coords = vec3 }
 local lastRoadblockTime = 0
+local spawnedBoatUnits = {} -- list of { vehicle = boat, officers = {...} }
+local lastBoatSpawnTime = 0
+local spawnedK9Units = {} -- list of dog ped handles
+local lastK9SpawnTime = 0
+local ambientPatrols = {} -- list of { vehicle = veh, officers = {...} }
+local lastAmbientSpawnTime = 0
 
 
 
@@ -220,8 +226,19 @@ local function selectWeightedRandom(items)
 end
 
 -- Client-side loadout application (weapons, armor, helmet)
-local function givePedLoadout(ped, loadout)
+local function givePedLoadout(ped, loadout, wantedLevel)
     if not loadout or not DoesEntityExist(ped) then return end
+
+    if Config.UseTaserAtWanted1 and wantedLevel == 1 then
+        GiveWeaponToPed(ped, `weapon_stungun`, 999, false, true)
+        if math.random() < (loadout.armorChance or 0) then
+            SetPedArmour(ped, loadout.armorValue or 40)
+        end
+        if math.random() < (loadout.helmetChance or 0) then
+            SetPedPropIndex(ped, 0, loadout.helmetModel or 0, 0, true)
+        end
+        return
+    end
 
     if loadout.primaryWeapons and #loadout.primaryWeapons > 0 then
         local primaryWeapon = selectWeightedRandom(loadout.primaryWeapons)
@@ -684,7 +701,7 @@ AddEventHandler('spawnPoliceHeliNetResponse', function(vehNetID, unitData)
                         SetPedCombatAttributes(officer, 85, true)
                         SetPedAccuracy(officer, math.random(20, 30))
                     else
-                        givePedLoadout(officer, Config.loadouts[unitData.loadout])
+                        givePedLoadout(officer, Config.loadouts[unitData.loadout], GetPlayerWantedLevel(PlayerId()))
                         SetPedCombatAttributes(officer, 2, true)
                         SetPedAccuracy(officer, math.random(10, 20))
                         SetPedFiringPattern(officer, 0x5D60E4E0)
@@ -908,7 +925,7 @@ AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, unitData)
                     SetPedFiringPattern(officer, 0xD6FF6D61)
                     SetPedGetOutUpsideDownVehicle(officer, true)
 
-                    givePedLoadout(officer, Config.loadouts[unitData.loadout])
+                    givePedLoadout(officer, Config.loadouts[unitData.loadout], GetPlayerWantedLevel(PlayerId()))
 
                     -- Set the driver to pursue the player
                     if i == 1 then
@@ -2284,6 +2301,259 @@ local function setAllOfficersSurrenderState(surrender, playerPed)
             end
         end
     end
+
+    for _, dog in ipairs(spawnedK9Units) do
+        if DoesEntityExist(dog) and not IsPedDeadOrDying(dog, true) then
+            SetBlockingOfNonTemporaryEvents(dog, surrender)
+            SetPedCombatAttributes(dog, 5, not surrender)
+            if surrender then
+                ClearPedTasks(dog)
+            else
+                TaskCombatPed(dog, playerPed, 0, 16)
+            end
+        end
+    end
+end
+
+-- HELPER: Coast Guard Police Boats (predator) when player is in water or in a boat
+local function cleanupAllBoats()
+    for _, b in ipairs(spawnedBoatUnits) do
+        for _, off in ipairs(b.officers or {}) do
+            if DoesEntityExist(off) then DeleteEntity(off) end
+        end
+        if b.vehicle and DoesEntityExist(b.vehicle) then DeleteEntity(b.vehicle) end
+    end
+    spawnedBoatUnits = {}
+end
+
+local function handlePoliceBoats(playerPed, wantedLevel)
+    if not Config.EnablePoliceBoats then return end
+    local pCoords = GetEntityCoords(playerPed)
+
+    -- Cleanup dead/far boats
+    for i = #spawnedBoatUnits, 1, -1 do
+        local b = spawnedBoatUnits[i]
+        if not DoesEntityExist(b.vehicle) or #(pCoords - GetEntityCoords(b.vehicle)) > 600.0 then
+            for _, off in ipairs(b.officers or {}) do
+                if DoesEntityExist(off) then DeleteEntity(off) end
+            end
+            if DoesEntityExist(b.vehicle) then DeleteEntity(b.vehicle) end
+            table.remove(spawnedBoatUnits, i)
+        end
+    end
+
+    local inWaterOrBoat = IsEntityInWater(playerPed) or IsPedInAnyBoat(playerPed)
+    if not inWaterOrBoat then return end
+
+    local maxBoats = (Config.maxBoatUnitsPerLevel and Config.maxBoatUnitsPerLevel[wantedLevel]) or 0
+    if #spawnedBoatUnits >= maxBoats then return end
+
+    local now = GetGameTimer()
+    if now - lastBoatSpawnTime < 8000 then return end
+    lastBoatSpawnTime = now
+
+    CreateThread(function()
+        local angle = math.random() * math.pi * 2
+        local dist = math.random(120, 200)
+        local spawnX = pCoords.x + math.cos(angle) * dist
+        local spawnY = pCoords.y + math.sin(angle) * dist
+        local hasWater, waterZ = GetWaterHeight(spawnX, spawnY, pCoords.z + 10.0)
+        if not hasWater then return end
+
+        local boatModel = `predator`
+        if not loadModel(boatModel) then return end
+
+        local boat = CreateVehicle(boatModel, spawnX, spawnY, waterZ + 0.5, 0.0, true, true)
+        SetModelAsNoLongerNeeded(boatModel)
+        if not DoesEntityExist(boat) then return end
+
+        SetEntityAsMissionEntity(boat, true, true)
+        SetBoatAnchor(boat, false)
+        SetVehicleSiren(boat, true)
+        SetSirenKeepOn(boat, true)
+
+        local officers = {}
+        local pedModel = `s_m_y_cop_01`
+        if loadModel(pedModel) then
+            for seat = -1, 0 do
+                local off = CreatePedInsideVehicle(boat, 6, pedModel, seat, true, true)
+                if DoesEntityExist(off) then
+                    SetEntityAsMissionEntity(off, true, true)
+                    SetPedAsCop(off, true)
+                    SetPedRelationshipGroupHash(off, `COP`)
+                    SetPedCombatAttributes(off, 2, true)
+                    SetPedCombatAttributes(off, 5, true)
+                    SetPedCombatAttributes(off, 46, true)
+                    GiveWeaponToPed(off, `weapon_carbinerifle`, 999, false, true)
+                    SetPedAccuracy(off, math.random(Config.officerAccuracyMin or 15, Config.officerAccuracyMax or 35))
+                    if seat == -1 then
+                        TaskVehicleChase(off, playerPed)
+                    else
+                        TaskCombatPed(off, playerPed, 0, 16)
+                    end
+                    table.insert(officers, off)
+                end
+            end
+            SetModelAsNoLongerNeeded(pedModel)
+        end
+
+        if #officers > 0 then
+            table.insert(spawnedBoatUnits, { vehicle = boat, officers = officers })
+        else
+            DeleteEntity(boat)
+        end
+    end)
+end
+
+-- HELPER: K9 Police Dogs when player is on foot at >= K9MinWanted
+local function cleanupAllK9()
+    for _, dog in ipairs(spawnedK9Units) do
+        if DoesEntityExist(dog) then DeleteEntity(dog) end
+    end
+    spawnedK9Units = {}
+end
+
+local function handleK9Units(playerPed, wantedLevel)
+    if not Config.EnableK9Units then return end
+    local pCoords = GetEntityCoords(playerPed)
+
+    for i = #spawnedK9Units, 1, -1 do
+        local dog = spawnedK9Units[i]
+        if not DoesEntityExist(dog) or IsPedDeadOrDying(dog, true) or #(pCoords - GetEntityCoords(dog)) > 250.0 then
+            if DoesEntityExist(dog) then DeleteEntity(dog) end
+            table.remove(spawnedK9Units, i)
+        end
+    end
+
+    if wantedLevel < (Config.K9MinWanted or 3) or IsPedInAnyVehicle(playerPed, false) then return end
+    if #spawnedK9Units >= (Config.maxK9Units or 2) then return end
+
+    local now = GetGameTimer()
+    if now - lastK9SpawnTime < 15000 then return end
+    if math.random() > (Config.K9SpawnChance or 0.5) then
+        lastK9SpawnTime = now
+        return
+    end
+
+    -- Spawn near an existing ground PD vehicle
+    local spawnOrigin = nil
+    for _, vData in pairs(spawnedVehicles) do
+        if DoesEntityExist(vData.vehicle) then
+            local d = #(pCoords - GetEntityCoords(vData.vehicle))
+            if d > 15.0 and d < 120.0 then
+                spawnOrigin = GetEntityCoords(vData.vehicle)
+                break
+            end
+        end
+    end
+    if not spawnOrigin then return end
+
+    lastK9SpawnTime = now
+    CreateThread(function()
+        local dogModel = `a_c_shepherd`
+        if not loadModel(dogModel) then return end
+
+        local dog = CreatePed(28, dogModel, spawnOrigin.x + 2.0, spawnOrigin.y + 2.0, spawnOrigin.z, 0.0, true, true)
+        SetModelAsNoLongerNeeded(dogModel)
+        if not DoesEntityExist(dog) then return end
+
+        SetEntityAsMissionEntity(dog, true, true)
+        SetPedRelationshipGroupHash(dog, `COP`)
+        SetPedCombatAttributes(dog, 5, true)
+        SetPedCombatAttributes(dog, 46, true)
+        SetPedFleeAttributes(dog, 0, false)
+        TaskCombatPed(dog, playerPed, 0, 16)
+        table.insert(spawnedK9Units, dog)
+        QBCore.Functions.Notify('Cảnh sát đã thả chó nghiệp vụ K9 truy đuổi!', 'error')
+    end)
+end
+
+-- HELPER: Ambient street patrols when not wanted
+local function cleanupAllAmbientPatrols()
+    for _, p in ipairs(ambientPatrols) do
+        for _, off in ipairs(p.officers or {}) do
+            if DoesEntityExist(off) then DeleteEntity(off) end
+        end
+        if p.vehicle and DoesEntityExist(p.vehicle) then DeleteEntity(p.vehicle) end
+    end
+    ambientPatrols = {}
+end
+
+local function handleAmbientPatrols(playerPed)
+    if not Config.EnableAmbientPatrols or disableAIPolice == true then
+        if #ambientPatrols > 0 then cleanupAllAmbientPatrols() end
+        return
+    end
+
+    local pCoords = GetEntityCoords(playerPed)
+    local isCriminalAction = IsPedShooting(playerPed) or IsPedJacking(playerPed)
+
+    for i = #ambientPatrols, 1, -1 do
+        local p = ambientPatrols[i]
+        if not DoesEntityExist(p.vehicle) or #(pCoords - GetEntityCoords(p.vehicle)) > 350.0 then
+            for _, off in ipairs(p.officers or {}) do
+                if DoesEntityExist(off) then DeleteEntity(off) end
+            end
+            if DoesEntityExist(p.vehicle) then DeleteEntity(p.vehicle) end
+            table.remove(ambientPatrols, i)
+        elseif isCriminalAction then
+            local driver = p.officers[1]
+            if driver and DoesEntityExist(driver) and not IsPedDeadOrDying(driver, true) then
+                if #(pCoords - GetEntityCoords(driver)) <= 65.0 and HasEntityClearLosToEntity(driver, playerPed, 17) then
+                    QBCore.Functions.Notify('Xe tuần tra đã phát hiện bạn phạm tội!', 'error')
+                    SetWantedLevel(1)
+                    cleanupAllAmbientPatrols()
+                    return
+                end
+            end
+        end
+    end
+
+    if #ambientPatrols >= (Config.maxAmbientPatrols or 1) then return end
+    local now = GetGameTimer()
+    if now - lastAmbientSpawnTime < 15000 then return end
+    lastAmbientSpawnTime = now
+
+    local spawnPoint, spawnHeading = getSafeSpawnPoint(pCoords, 130.0, 220.0)
+    if not spawnPoint then return end
+
+    CreateThread(function()
+        local vehModels = { `police`, `police2`, `police3` }
+        local vehModel = vehModels[math.random(1, #vehModels)]
+        if not loadModel(vehModel) then return end
+
+        local veh = CreateVehicle(vehModel, spawnPoint.x, spawnPoint.y, spawnPoint.z, spawnHeading, true, true)
+        SetModelAsNoLongerNeeded(vehModel)
+        if not DoesEntityExist(veh) then return end
+
+        SetEntityAsMissionEntity(veh, true, true)
+        SetVehicleOnGroundProperly(veh)
+
+        local officers = {}
+        local pedModel = `s_m_y_cop_01`
+        if loadModel(pedModel) then
+            for seat = -1, 0 do
+                local off = CreatePedInsideVehicle(veh, 6, pedModel, seat, true, true)
+                if DoesEntityExist(off) then
+                    SetEntityAsMissionEntity(off, true, true)
+                    SetPedAsCop(off, true)
+                    SetPedRelationshipGroupHash(off, `COP`)
+                    GiveWeaponToPed(off, `weapon_pistol`, 999, false, false)
+                    if seat == -1 then
+                        TaskVehicleDriveWander(off, veh, 18.0, 786603)
+                    end
+                    table.insert(officers, off)
+                end
+            end
+            SetModelAsNoLongerNeeded(pedModel)
+        end
+
+        if #officers > 0 then
+            table.insert(ambientPatrols, { vehicle = veh, officers = officers })
+        else
+            DeleteEntity(veh)
+        end
+    end)
 end
 
 -- Fallback key (X) to raise/lower hands if no other hands-up script is handling it
@@ -2329,6 +2599,7 @@ Citizen.CreateThread(function()
     local arrestProcessed = false
     local lastWantedLevel = 0
     local lastVehiclePlate = nil
+    local lastVehicleColors = nil
     local boloCheckCounter = 0
 
     -- Create a thread that continuously loops
@@ -2349,6 +2620,8 @@ Citizen.CreateThread(function()
             local curVeh = GetVehiclePedIsIn(playerPed, false)
             if curVeh ~= 0 then
                 lastVehiclePlate = GetVehicleNumberPlateText(curVeh)
+                local pCol, sCol = GetVehicleColours(curVeh)
+                lastVehicleColors = { pCol, sCol }
             end
 
             -- If police are protected we should check if player is a cop and prevent being wanted
@@ -2465,8 +2738,11 @@ Citizen.CreateThread(function()
                 end
 
                 wantedTimer = 0
+                if #ambientPatrols > 0 then cleanupAllAmbientPatrols() end
                 maintainPoliceUnits(wantedLevel) -- Checks if we need to spawn more units, or remove excess units.
                 trySpawnRoadblock(playerPed, wantedLevel)
+                handlePoliceBoats(playerPed, wantedLevel)
+                handleK9Units(playerPed, wantedLevel)
                 checkDeadPeds() -- Check for dead peds
                 handleDeadPeds() -- Handle the deletion of dead peds.
                 handleFarPeds() -- Handle the deletion of far peds. 
@@ -2513,7 +2789,9 @@ Citizen.CreateThread(function()
             if Config.EnableVehicleWarrant and lastWantedLevel >= (Config.WarrantMinWanted or 3) and not arrestProcessed and lastVehiclePlate then
                 warrantedVehicles[lastVehiclePlate] = {
                     expiresAt = GetGameTimer() + ((Config.WarrantDurationSeconds or 900) * 1000),
-                    wantedLevel = math.min(lastWantedLevel, 3)
+                    wantedLevel = math.min(lastWantedLevel, 3),
+                    primaryColor = lastVehicleColors and lastVehicleColors[1] or nil,
+                    secondaryColor = lastVehicleColors and lastVehicleColors[2] or nil
                 }
                 QBCore.Functions.Notify('Cảnh sát đã phát lệnh truy nã BOLO biển số xe: ' .. lastVehiclePlate, 'error')
             end
@@ -2523,11 +2801,14 @@ Citizen.CreateThread(function()
             end
             lastWantedLevel = 0
             lastVehiclePlate = nil
+            lastVehicleColors = nil
             copsKilledDuringChase = 0
             isSurrendering = false
             arrestProcessed = false
 
-            -- Periodic BOLO check when driving a flagged vehicle near PD
+            handleAmbientPatrols(playerPed)
+
+            -- Periodic BOLO check when driving a flagged vehicle near PD (also clears BOLO if resprayed)
             boloCheckCounter = boloCheckCounter + 1
             if Config.EnableVehicleWarrant and boloCheckCounter >= 2 then
                 boloCheckCounter = 0
@@ -2536,7 +2817,11 @@ Citizen.CreateThread(function()
                     local plate = GetVehicleNumberPlateText(curVeh)
                     local warrant = warrantedVehicles[plate]
                     if warrant then
-                        if GetGameTimer() > warrant.expiresAt then
+                        local curPCol, curSCol = GetVehicleColours(curVeh)
+                        if Config.ClearBoloOnRespray and warrant.primaryColor and (curPCol ~= warrant.primaryColor or curSCol ~= warrant.secondaryColor) then
+                            warrantedVehicles[plate] = nil
+                            QBCore.Functions.Notify('Xe của bạn đã đổi màu sơn — lệnh truy nã BOLO đã được xóa!', 'success')
+                        elseif GetGameTimer() > warrant.expiresAt then
                             warrantedVehicles[plate] = nil
                         else
                             local pCoords = GetEntityCoords(playerPed)
@@ -2562,6 +2847,8 @@ Citizen.CreateThread(function()
                 -- Do this only once
                 handleEndWantedTasks()
                 cleanupAllRoadblocks()
+                cleanupAllBoats()
+                cleanupAllK9()
             end
 
             if wantedTimer == (Config.endWantedCleanupTimer / Config.scriptFrequencyModulus) then          

@@ -281,6 +281,26 @@ Config.policeDriverAggressiveness = 0.9
 Config.policeVehicleSpeedBoost = true
 Config.policeVehiclePowerMultiplier = 25.0
 Config.policeVehicleTopSpeedMultiplier = 15.0
+
+-- POLICE BOATS (COAST GUARD) --
+Config.EnablePoliceBoats = true
+Config.maxBoatUnitsPerLevel = {0, 1, 2, 2, 3}
+
+-- K9 POLICE DOGS --
+Config.EnableK9Units = true
+Config.K9MinWanted = 3
+Config.K9SpawnChance = 0.5
+Config.maxK9Units = 2
+
+-- BOLO RESPRAY CLEAR --
+Config.ClearBoloOnRespray = true
+
+-- AMBIENT STREET PATROLS --
+Config.EnableAmbientPatrols = true
+Config.maxAmbientPatrols = 1
+
+-- NON-LETHAL TASER AT 1 STAR --
+Config.UseTaserAtWanted1 = true
 --------------------
 
 
