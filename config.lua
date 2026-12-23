@@ -242,6 +242,33 @@ Config.ArrestOnDowned = true
 Config.ArrestFineAmount = 500
 Config.SendToJailOnDowned = false
 Config.ArrestJailTime = 15
+
+-- SURRENDER MECHANIC --
+-- Players can type /surrender while wanted on foot to give up for a reduced fine.
+Config.EnableSurrender = true
+Config.SurrenderCommand = 'surrender'
+Config.SurrenderDiscount = 0.5 -- 50% fine discount when surrendering
+
+-- HELICOPTER SEARCHLIGHT --
+-- Police helicopters automatically turn on their searchlight at night (20:00 - 06:00).
+Config.EnableHeliSearchlight = true
+
+-- ROADBLOCKS & SPIKE STRIPS --
+-- Spawn police roadblocks (and spike strips) ahead of fleeing players at high wanted levels.
+Config.EnableRoadblocks = true
+Config.RoadblockMinWanted = 3
+Config.RoadblockCooldown = 45000 -- ms between roadblocks
+Config.EnableSpikeStrips = true
+
+-- VEHICLE WARRANT (BOLO) --
+-- If you escape at >= 3 stars, your vehicle plate is flagged for a duration; passing PD re-triggers wanted.
+Config.EnableVehicleWarrant = true
+Config.WarrantMinWanted = 3
+Config.WarrantDurationSeconds = 900 -- 15 minutes
+
+-- DISPATCH RADIO & ESCALATION --
+Config.EnableDispatchAudio = true
+Config.EnableEscalation = true
 --------------------
 
 

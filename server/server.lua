@@ -145,20 +145,24 @@ end
 -- GROUND UNIT FUNCTIONS --
 
 -- Function to select a random vehicle and its peds based on wanted level and spawn chance
-local function getRandomVehicle(region, currentWantedLevel)
+local function getRandomVehicle(region, currentWantedLevel, copsKilled)
     local regionVehicles = Config.vehiclesByRegion[region]
     if not regionVehicles then
         return nil
     end
 
     local candidates = {}
+    local escalate = Config.EnableEscalation and (copsKilled or 0) >= 3
 
     -- Loop through each vehicle in the table returned by region.
     for _, vehicle in ipairs(regionVehicles) do
         -- Check if the vehicle is applicable at the current wanted level and skip it if not.
         if currentWantedLevel >= vehicle.wantedLevel then
-            -- If applicable create a table of candidates to select from randomly later.
-            for _ = 1, vehicle.spawnChance do
+            local chance = vehicle.spawnChance
+            if escalate and (vehicle.model == 'riot' or vehicle.model == 'fbi' or vehicle.model == 'fbi2') then
+                chance = chance * 2
+            end
+            for _ = 1, chance do
                 table.insert(candidates, vehicle)
             end
         end
@@ -211,10 +215,10 @@ end
 
 -- GROUND UNITS --
 RegisterNetEvent('spawnPoliceUnitNet')
-AddEventHandler('spawnPoliceUnitNet', function(wantedLevel, playerCoords, regionCode, spawnPoint, spawnHeading)
+AddEventHandler('spawnPoliceUnitNet', function(wantedLevel, playerCoords, regionCode, spawnPoint, spawnHeading, copsKilled)
     local src = source
 
-    local selectedEntry = getRandomVehicle(regionCode, wantedLevel)
+    local selectedEntry = getRandomVehicle(regionCode, wantedLevel, copsKilled)
     if not selectedEntry then
         if Config.isDebug then print('No suitable vehicle found for the given wanted level.') end
         TriggerClientEvent('spawnPoliceUnitNetResponse', src, nil, nil)
@@ -432,5 +436,31 @@ RegisterNetEvent('fenix-police:server:arrestDownedPlayer', function()
 
     if Config.SendToJailOnDowned then
         TriggerClientEvent('police:client:SendToJail', src, Config.ArrestJailTime or 15)
+    end
+end)
+
+-- Reduced fine / arrest when player surrenders peacefully
+RegisterNetEvent('fenix-police:server:surrenderArrest', function()
+    local src = source
+    if not Config.EnableSurrender then return end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+
+    local baseFine = Config.ArrestFineAmount or 500
+    local fine = math.floor(baseFine * (Config.SurrenderDiscount or 0.5))
+    if fine > 0 then
+        local removed = Player.Functions.RemoveMoney('bank', fine, 'fenix-police-surrender')
+        if not removed then
+            Player.Functions.RemoveMoney('cash', fine, 'fenix-police-surrender')
+        end
+        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đầu hàng và được giảm án! Tiền phạt: $' .. fine, 'success')
+    else
+        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đầu hàng cảnh sát.', 'success')
+    end
+
+    if Config.SendToJailOnDowned then
+        local jailTime = math.max(1, math.floor((Config.ArrestJailTime or 15) * (Config.SurrenderDiscount or 0.5)))
+        TriggerClientEvent('police:client:SendToJail', src, jailTime)
     end
 end)

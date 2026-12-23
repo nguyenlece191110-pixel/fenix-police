@@ -69,7 +69,14 @@ local stolenVehicles = {} -- Table to store vehicles by netID that the player st
 
 local isSpawning = false -- Variable to prevent spawning more units when spawning is already in progress.
 
-local disableAIPolice = nil -- Toggle to turn AI police response on and off if players are online or not if that config option is used. 
+local disableAIPolice = nil -- Toggle to turn AI police response on and off if players are online or not if that config option is used.
+
+-- Gameplay enhancement states
+local copsKilledDuringChase = 0
+local isSurrendering = false
+local warrantedVehicles = {} -- [plate] = { expiresAt = ms, wantedLevel = int }
+local spawnedRoadblocks = {} -- list of { vehicle = veh, officers = {...}, stinger = obj, coords = vec3 }
+local lastRoadblockTime = 0
 
 
 
@@ -830,7 +837,7 @@ local function spawnPoliceUnitNet(wantedLevel)
         return
     end
 
-    TriggerServerEvent('spawnPoliceUnitNet', wantedLevel, playerCoords, regionCode, spawnPoint, spawnHeading)
+    TriggerServerEvent('spawnPoliceUnitNet', wantedLevel, playerCoords, regionCode, spawnPoint, spawnHeading, copsKilledDuringChase)
 
 end
 
@@ -1183,6 +1190,10 @@ local function handleHeliChaseBehavior(vehicleData, playerPed, vehNetID)
 
     if (not vehicle or vehicle == 0) then
         if Config.isDebug then print('HandleHeli vehicle ID ' .. vehNetID .. ' NetToVeh still nil or 0, gave up ') end
+    elseif Config.EnableHeliSearchlight and DoesEntityExist(vehicle) then
+        local hour = GetClockHours()
+        local isNight = (hour >= 20 or hour < 6)
+        SetVehicleSearchlight(vehicle, isNight, isNight)
     end
 
     for pedNetID, officerData in pairs(vehicleData.officers) do
@@ -1398,6 +1409,7 @@ local function checkDeadPeds()
                 --If they are already added don't add them again
                 if not deadPed then
                     deadPeds[pedNetID] = { officer = officer, timer = 0 }
+                    copsKilledDuringChase = copsKilledDuringChase + 1
                 end   
             end
         end
@@ -2042,11 +2054,181 @@ end
 
     
 
+-- HELPER: Dispatch audio & notification on wanted level increase
+local function notifyWantedEscalation(newLevel)
+    if not Config.EnableDispatchAudio then return end
+    PlaySoundFrontend(-1, 'CONFIRM_BEEP', 'HUD_MINI_GAME_SOUNDSET', true)
+    if newLevel == 1 then
+        QBCore.Functions.Notify('Bộ đàm PD: Phát hiện đối tượng vi phạm, điều xe tuần tra!', 'primary')
+    elseif newLevel == 2 then
+        QBCore.Functions.Notify('Bộ đàm PD: Nghi phạm bỏ trốn, điều trực thăng hỗ trợ!', 'primary')
+    elseif newLevel == 3 then
+        QBCore.Functions.Notify('Bộ đàm PD: Kích hoạt chốt chặn & rải đinh!', 'error')
+    elseif newLevel >= 4 then
+        QBCore.Functions.Notify('Bộ đàm PD: Huy động SWAT & FBI truy bắt khẩn cấp!', 'error')
+    end
+end
+
+-- HELPER: Cleanup roadblocks & spike strips
+local function cleanupAllRoadblocks()
+    for _, rb in ipairs(spawnedRoadblocks) do
+        if rb.stinger and DoesEntityExist(rb.stinger) then DeleteEntity(rb.stinger) end
+        for _, off in ipairs(rb.officers or {}) do
+            if DoesEntityExist(off) then DeleteEntity(off) end
+        end
+        if rb.vehicle and DoesEntityExist(rb.vehicle) then DeleteEntity(rb.vehicle) end
+    end
+    spawnedRoadblocks = {}
+end
+
+-- HELPER: Try spawning a roadblock ahead of a fleeing vehicle
+local function trySpawnRoadblock(playerPed, wantedLevel)
+    if not Config.EnableRoadblocks or wantedLevel < (Config.RoadblockMinWanted or 3) then return end
+    if #spawnedRoadblocks >= 2 then return end
+    local now = GetGameTimer()
+    if now - lastRoadblockTime < (Config.RoadblockCooldown or 45000) then return end
+
+    local playerVeh = GetVehiclePedIsIn(playerPed, false)
+    if playerVeh == 0 or GetEntitySpeed(playerVeh) < 12.0 then return end
+
+    local pCoords = GetEntityCoords(playerPed)
+    local fwd = GetEntityForwardVector(playerVeh)
+    local targetPos = vector3(pCoords.x + fwd.x * 140.0, pCoords.y + fwd.y * 140.0, pCoords.z)
+    local found, roadPos, roadHeading = GetClosestVehicleNodeWithHeading(targetPos.x, targetPos.y, targetPos.z, 0, 3.0, 0)
+    if not found then return end
+
+    lastRoadblockTime = now
+    CreateThread(function()
+        local vehModel = wantedLevel >= 4 and `riot` or `police3`
+        if not loadModel(vehModel) then return end
+
+        local rbVeh = CreateVehicle(vehModel, roadPos.x, roadPos.y, roadPos.z, roadHeading + 90.0, true, true)
+        SetModelAsNoLongerNeeded(vehModel)
+        if not DoesEntityExist(rbVeh) then return end
+
+        SetEntityAsMissionEntity(rbVeh, true, true)
+        SetVehicleOnGroundProperly(rbVeh)
+        SetVehicleSiren(rbVeh, true)
+        SetSirenKeepOn(rbVeh, true)
+
+        local rbOfficers = {}
+        local pedModel = wantedLevel >= 4 and `S_M_Y_Swat_01` or `s_m_y_cop_01`
+        if loadModel(pedModel) then
+            for idx = -1, 0 do
+                local offX = roadPos.x + (idx == -1 and -2.5 or 2.5)
+                local off = CreatePed(6, pedModel, offX, roadPos.y - 2.0, roadPos.z, roadHeading + 180.0, true, true)
+                if DoesEntityExist(off) then
+                    SetEntityAsMissionEntity(off, true, true)
+                    SetPedAsCop(off, true)
+                    SetPedRelationshipGroupHash(off, `COP`)
+                    SetPedCombatAttributes(off, 5, true)
+                    SetPedCombatAttributes(off, 46, true)
+                    GiveWeaponToPed(off, `weapon_carbinerifle`, 999, false, true)
+                    SetPedAccuracy(off, math.random(Config.officerAccuracyMin or 15, Config.officerAccuracyMax or 35))
+                    TaskCombatPed(off, playerPed, 0, 16)
+                    table.insert(rbOfficers, off)
+                end
+            end
+            SetModelAsNoLongerNeeded(pedModel)
+        end
+
+        local stinger = nil
+        if Config.EnableSpikeStrips then
+            local stingerHash = `p_ld_stinger_s`
+            if loadModel(stingerHash) then
+                stinger = CreateObject(stingerHash, roadPos.x + 3.5, roadPos.y, roadPos.z, true, true, false)
+                if DoesEntityExist(stinger) then
+                    SetEntityHeading(stinger, roadHeading)
+                    PlaceObjectOnGroundProperly(stinger)
+                end
+                SetModelAsNoLongerNeeded(stingerHash)
+            end
+        end
+
+        table.insert(spawnedRoadblocks, { vehicle = rbVeh, officers = rbOfficers, stinger = stinger, coords = roadPos })
+    end)
+end
+
+-- Fast thread for spike strips & surrender check
+CreateThread(function()
+    while true do
+        if #spawnedRoadblocks > 0 then
+            local playerPed = PlayerPedId()
+            local pCoords = GetEntityCoords(playerPed)
+            local playerVeh = GetVehiclePedIsIn(playerPed, false)
+
+            for i = #spawnedRoadblocks, 1, -1 do
+                local rb = spawnedRoadblocks[i]
+                if rb.stinger and DoesEntityExist(rb.stinger) and playerVeh ~= 0 then
+                    local sCoords = GetEntityCoords(rb.stinger)
+                    if #(pCoords - sCoords) < 3.5 then
+                        for wheel = 0, 5 do
+                            SetVehicleTyreBurst(playerVeh, wheel, true, 1000.0)
+                        end
+                        PlaySoundFromEntity(-1, 'Tyre_Burst', playerVeh, 'DLC_HEIST_HACKING_SNAKE_SOUNDS', false, 0)
+                        DeleteEntity(rb.stinger)
+                        rb.stinger = nil
+                        QBCore.Functions.Notify('Xe của bạn đã cán phải dải đinh cảnh sát!', 'error')
+                    end
+                elseif #(pCoords - rb.coords) > 400.0 then
+                    if rb.stinger and DoesEntityExist(rb.stinger) then DeleteEntity(rb.stinger) end
+                    for _, off in ipairs(rb.officers or {}) do
+                        if DoesEntityExist(off) then DeleteEntity(off) end
+                    end
+                    if rb.vehicle and DoesEntityExist(rb.vehicle) then DeleteEntity(rb.vehicle) end
+                    table.remove(spawnedRoadblocks, i)
+                end
+            end
+            Wait(50)
+        else
+            Wait(500)
+        end
+    end
+end)
+
+-- Surrender command (/surrender)
+if Config.EnableSurrender then
+    RegisterCommand(Config.SurrenderCommand or 'surrender', function()
+        local playerPed = PlayerPedId()
+        local wantedLevel = GetPlayerWantedLevel(PlayerId())
+        if wantedLevel <= 0 then
+            QBCore.Functions.Notify('Bạn không bị truy nã.', 'error')
+            return
+        end
+        if IsPedInAnyVehicle(playerPed, false) then
+            QBCore.Functions.Notify('Hãy xuống xe trước khi đầu hàng!', 'error')
+            return
+        end
+        if isSurrendering then
+            isSurrendering = false
+            ClearPedTasks(playerPed)
+            QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
+            return
+        end
+
+        isSurrendering = true
+        SetCurrentPedWeapon(playerPed, `WEAPON_UNARMED`, true)
+        RequestAnimDict('missminuteman_1ig_2')
+        local t = 0
+        while not HasAnimDictLoaded('missminuteman_1ig_2') and t < 50 do
+            Wait(20)
+            t = t + 1
+        end
+        if HasAnimDictLoaded('missminuteman_1ig_2') then
+            TaskPlayAnim(playerPed, 'missminuteman_1ig_2', 'handsup_base', 8.0, -8.0, -1, 49, 0, false, false, false)
+        end
+        QBCore.Functions.Notify('Bạn đang giơ tay đầu hàng! Đứng yên để cảnh sát tiếp cận...', 'primary')
+    end, false)
+end
+
 -- MAIN THREAD --
 -- Monitor the player's wanted level and maintain police units
 Citizen.CreateThread(function()
     local wantedTimer = 0
     local arrestProcessed = false
+    local lastWantedLevel = 0
+    local lastVehiclePlate = nil
+    local boloCheckCounter = 0
 
     -- Create a thread that continuously loops
     while true do
@@ -2058,6 +2240,15 @@ Citizen.CreateThread(function()
         handleStolenVehicles(playerPed)
 
         if wantedLevel > 0 then
+            if wantedLevel > lastWantedLevel then
+                notifyWantedEscalation(wantedLevel)
+            end
+            lastWantedLevel = wantedLevel
+
+            local curVeh = GetVehiclePedIsIn(playerPed, false)
+            if curVeh ~= 0 then
+                lastVehiclePlate = GetVehicleNumberPlateText(curVeh)
+            end
 
             -- If police are protected we should check if player is a cop and prevent being wanted
             if Config.PoliceWantedProtection then
@@ -2069,6 +2260,7 @@ Citizen.CreateThread(function()
             end
 
             if QBCore.Functions.GetPlayerData().metadata['isdead'] or QBCore.Functions.GetPlayerData().metadata['inlaststand'] then
+                isSurrendering = false
 
                 if Config.ArrestOnDowned and not arrestProcessed then
                     local pCoords = GetEntityCoords(playerPed)
@@ -2102,10 +2294,46 @@ Citizen.CreateThread(function()
                 end
                 
                 
+            elseif isSurrendering then
+                -- If player draws a weapon or gets in a car, cancel surrender
+                local _, curWeapon = GetCurrentPedWeapon(playerPed, true)
+                if IsPedInAnyVehicle(playerPed, false) or (curWeapon ~= `WEAPON_UNARMED` and curWeapon ~= 0) then
+                    isSurrendering = false
+                    ClearPedTasks(playerPed)
+                    QBCore.Functions.Notify('Đầu hàng bị hủy!', 'error')
+                else
+                    local pCoords = GetEntityCoords(playerPed)
+                    local caught = false
+                    for vehNetID, vehicleData in pairs(spawnedVehicles) do
+                        for pedNetID, officer in pairs(vehicleData.officers) do
+                            if DoesEntityExist(officer) and not IsPedDeadOrDying(officer, true) then
+                                local dist = #(pCoords - GetEntityCoords(officer))
+                                if dist <= 3.0 then
+                                    caught = true
+                                    break
+                                elseif vehicleData.officerTasks[pedNetID] ~= 'SurrenderApproach' then
+                                    ClearPedTasks(officer)
+                                    TaskGoToEntity(officer, playerPed, -1, 2.0, 1.5, 1073741824, 0)
+                                    vehicleData.officerTasks[pedNetID] = 'SurrenderApproach'
+                                end
+                            end
+                        end
+                        if caught then break end
+                    end
+
+                    if caught then
+                        isSurrendering = false
+                        arrestProcessed = true
+                        ClearPedTasks(playerPed)
+                        ClearPlayerWantedLevel(PlayerId())
+                        TriggerServerEvent('fenix-police:server:surrenderArrest')
+                    end
+                end
             else
 
                 wantedTimer = 0
                 maintainPoliceUnits(wantedLevel) -- Checks if we need to spawn more units, or remove excess units.
+                trySpawnRoadblock(playerPed, wantedLevel)
                 checkDeadPeds() -- Check for dead peds
                 handleDeadPeds() -- Handle the deletion of dead peds.
                 handleFarPeds() -- Handle the deletion of far peds. 
@@ -2124,12 +2352,56 @@ Citizen.CreateThread(function()
 
             end
         else
+            -- Check if player just escaped at >= WarrantMinWanted to flag BOLO plate
+            if Config.EnableVehicleWarrant and lastWantedLevel >= (Config.WarrantMinWanted or 3) and not arrestProcessed and lastVehiclePlate then
+                warrantedVehicles[lastVehiclePlate] = {
+                    expiresAt = GetGameTimer() + ((Config.WarrantDurationSeconds or 900) * 1000),
+                    wantedLevel = math.min(lastWantedLevel, 3)
+                }
+                QBCore.Functions.Notify('Cảnh sát đã phát lệnh truy nã BOLO biển số xe: ' .. lastVehiclePlate, 'error')
+            end
+
+            lastWantedLevel = 0
+            lastVehiclePlate = nil
+            copsKilledDuringChase = 0
+            isSurrendering = false
             arrestProcessed = false
+
+            -- Periodic BOLO check when driving a flagged vehicle near PD
+            boloCheckCounter = boloCheckCounter + 1
+            if Config.EnableVehicleWarrant and boloCheckCounter >= 2 then
+                boloCheckCounter = 0
+                local curVeh = GetVehiclePedIsIn(playerPed, false)
+                if curVeh ~= 0 then
+                    local plate = GetVehicleNumberPlateText(curVeh)
+                    local warrant = warrantedVehicles[plate]
+                    if warrant then
+                        if GetGameTimer() > warrant.expiresAt then
+                            warrantedVehicles[plate] = nil
+                        else
+                            local pCoords = GetEntityCoords(playerPed)
+                            local allVehs = QBCore.Functions.GetVehicles()
+                            for _, veh in pairs(allVehs) do
+                                if veh ~= curVeh and GetVehicleClass(veh) == 18 then
+                                    local drv = GetPedInVehicleSeat(veh, -1)
+                                    if drv and drv ~= 0 and not IsPedAPlayer(drv) and #(pCoords - GetEntityCoords(veh)) <= 45.0 then
+                                        QBCore.Functions.Notify('Cảnh sát đã nhận diện xe bị truy nã BOLO!', 'error')
+                                        SetWantedLevel(warrant.wantedLevel)
+                                        warrantedVehicles[plate] = nil
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
 
             -- Player is no longer wanted we should set the officers to cruise and then delete them after a time
             if wantedTimer == 0 then
                 -- Do this only once
                 handleEndWantedTasks()
+                cleanupAllRoadblocks()
             end
 
             if wantedTimer == (Config.endWantedCleanupTimer / Config.scriptFrequencyModulus) then          
