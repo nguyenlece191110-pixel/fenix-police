@@ -2164,9 +2164,12 @@ local function trySpawnRoadblock(playerPed, wantedLevel)
         if Config.EnableSpikeStrips then
             local stingerHash = `p_ld_stinger_s`
             if loadModel(stingerHash) then
-                stinger = CreateObject(stingerHash, roadPos.x + 3.5, roadPos.y, roadPos.z, true, true, false)
+                local rad = math.rad(roadHeading)
+                local rightX = math.cos(rad)
+                local rightY = math.sin(rad)
+                stinger = CreateObject(stingerHash, roadPos.x + rightX * 4.5, roadPos.y + rightY * 4.5, roadPos.z, true, true, false)
                 if DoesEntityExist(stinger) then
-                    SetEntityHeading(stinger, roadHeading)
+                    SetEntityHeading(stinger, roadHeading + 90.0)
                     PlaceObjectOnGroundProperly(stinger)
                 end
                 SetModelAsNoLongerNeeded(stingerHash)
