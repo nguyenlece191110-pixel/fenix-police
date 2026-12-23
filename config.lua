@@ -60,11 +60,11 @@ Config.AIResponse = {
 
 -- Define the evasion times for each wanted level (in milliseconds)
 Config.evasionTimes = {
-    [1] = 60000, -- 1 minute for wanted level 1
-    [2] = 90000, -- 1.5 minutes for wanted level 2
-    [3] = 120000, -- 2 minutes for wanted level 3
-    [4] = 120000, -- 2 minutes for wanted level 4
-    [5] = 150000  -- 2.5 minutes for wanted level 5
+    [1] = 120000, -- 2 minutes for wanted level 1
+    [2] = 180000, -- 3 minutes for wanted level 2
+    [3] = 240000, -- 4 minutes for wanted level 3
+    [4] = 300000, -- 5 minutes for wanted level 4
+    [5] = 360000  -- 6 minutes for wanted level 5
 }
 
 
@@ -133,7 +133,7 @@ Config.controlWaitCount = 2
 
 -- WANTED LEVEL UNIT COUNTS --
 Config.maxUnitsPerLevel = {2, 4, 6, 8, 10} -- Maximum ground units for each wanted level
-Config.maxHeliUnitsPerLevel = {0, 0, 0, 1, 2} -- Maximum heli units for each wanted level
+Config.maxHeliUnitsPerLevel = {0, 1, 1, 2, 2} -- Maximum heli units for each wanted level
 Config.maxAirUnitsPerLevel = {0, 0, 0, 0, 1} -- Maximum plane units for each wanted level
 
 -- This controls whether ground units will spawn if the player is in a helicopter, already spawned units aren't removed.
@@ -182,11 +182,11 @@ Config.deadOfficerCleanupTimer = 45
 -- stuck or too far away for too long. The combination of cleanup timers, spawn distances, and cleanup distances will create the police chase experience you get.
 -- My default values are to give a more realistic sense. 
 -- The randomness of spawn points means reinforcements can still spawn ahead of you and cut you off, but they won't ALWAYS do it like base game.
-Config.officerTooFarDistance = 500.0
+Config.officerTooFarDistance = 900.0
 
 -- This is the number of seconds that must pass while an officer is too far away from the player before they are deleted. Officers are tied to their vehicles.
 -- A vehicle will only be deleted if all officers assigned to that vehicle are removed. 
-Config.farOfficerCleanupTimer = 45
+Config.farOfficerCleanupTimer = 90
 
 
 
@@ -199,10 +199,10 @@ Config.deadHeliPilotCleanupTimer = 120
 
 -- This is how far away a heli crew must be from the player before the timer to remove them due to distance starts counting down.
 -- The timer will be re-set when they get back within this distance. 
-Config.heliTooFarDistance = 600.0
+Config.heliTooFarDistance = 1200.0
 
 -- This is the number of seconds that must pass while a heli crew is too far away from the player before they are deleted.
-Config.farHeliPilotCleanupTimer = 120 
+Config.farHeliPilotCleanupTimer = 150 
 
 
 -- PLANES --
@@ -349,50 +349,50 @@ Config.ZoneEnum = {
 -- secondaryWeaponGroup corresponds to the weapon table you'd like the 
 Config.vehiclesByRegion = {
     losSantos = {
-        { model = 'police', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 3, numPeds = 2, loadout = 'patrol' },
-        { model = 'police2', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 3, numPeds = 2, loadout = 'patrol'  },
-        { model = 'police3', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 1, numPeds = 2, loadout = 'patrol'  },
-        { model = 'police4', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, numPeds = 2, loadout = 'undercover'  },
-        { model = 'policet', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 3, spawnChance = 1, numPeds = 2, loadout = 'patrol' },
-        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 3, numPeds = 2, loadout = 'undercover' },
-        { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, numPeds = 4, loadout = 'riot' },
-        { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, numPeds = 2, loadout = 'fbi' },
-        { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, numPeds = 4, loadout = 'fbi' },
+        { model = 'police', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'patrol' },
+        { model = 'police2', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'patrol'  },
+        { model = 'police3', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 1, minPeds = 2, maxPeds = 3, loadout = 'patrol'  },
+        { model = 'police4', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'undercover'  },
+        { model = 'policet', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 3, spawnChance = 1, minPeds = 2, maxPeds = 3, loadout = 'patrol' },
+        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
+        { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, minPeds = 3, maxPeds = 4, loadout = 'riot' },
+        { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
+        { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 3, maxPeds = 4, loadout = 'fbi' },
         
     },
     paletoBay = {
         { model = 'policeb', peds = {'S_M_Y_HwayCop_01'}, wantedLevel = 1, spawnChance = 1, numPeds = 1, loadout = 'bike' },
-        { model = 'sheriff', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, numPeds = 2, loadout = 'sheriff' },
-        { model = 'sheriff2', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, numPeds = 2, loadout = 'sheriff' },
-        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, numPeds = 2, loadout = 'undercover' },
-        { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, numPeds = 4, loadout = 'riot' },
-        { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, numPeds = 2, loadout = 'fbi' },
-        { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, numPeds = 4, loadout = 'fbi' },
+        { model = 'sheriff', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'sheriff2', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
+        { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, minPeds = 3, maxPeds = 4, loadout = 'riot' },
+        { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
+        { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 3, maxPeds = 4, loadout = 'fbi' },
     },
     sandyShores = {
         { model = 'policeb', peds = {'S_M_Y_HwayCop_01'}, wantedLevel = 1, spawnChance = 1, numPeds = 1, loadout = 'bike' },
-        { model = 'sheriff', peds = {'s_m_y_sheriff_01', 's_m_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, numPeds = 2, loadout = 'sheriff' },
-        { model = 'sheriff2', peds = {'s_m_y_sheriff_01', 's_m_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, numPeds = 2, loadout = 'sheriff' },
-        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, numPeds = 2, loadout = 'undercover' },
-        { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, numPeds = 4, loadout = 'riot' },
-        { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, numPeds = 2, loadout = 'fbi' },
-        { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, numPeds = 4, loadout = 'fbi' },
+        { model = 'sheriff', peds = {'s_m_y_sheriff_01', 's_m_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'sheriff2', peds = {'s_m_y_sheriff_01', 's_m_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
+        { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, minPeds = 3, maxPeds = 4, loadout = 'riot' },
+        { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
+        { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 3, maxPeds = 4, loadout = 'fbi' },
     },
     countryside = {
         { model = 'policeb', peds = {'S_M_Y_HwayCop_01'}, wantedLevel = 1, spawnChance = 2, numPeds = 1, loadout = 'bike' },
-        { model = 'sheriff', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 2, numPeds = 2, loadout = 'sheriff' },
-        { model = 'sheriff2', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 2, numPeds = 2, loadout = 'sheriff' },
-        { model = 'pranger', peds = { 's_m_y_ranger_01', 's_f_y_ranger_01'}, wantedLevel = 1, spawnChance = 8, numPeds = 2, loadout = 'ranger' },
-        { model = 'police4', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, numPeds = 2, loadout = 'undercover' },
-        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 4, numPeds = 2, loadout = 'undercover' },
-        { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, numPeds = 4, loadout = 'riot' },
-        { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, numPeds = 2, loadout = 'fbi' },
-        { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, numPeds = 4, loadout = 'fbi' },
+        { model = 'sheriff', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'sheriff2', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'pranger', peds = { 's_m_y_ranger_01', 's_f_y_ranger_01'}, wantedLevel = 1, spawnChance = 8, minPeds = 2, maxPeds = 3, loadout = 'ranger' },
+        { model = 'police4', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
+        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 4, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
+        { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, minPeds = 3, maxPeds = 4, loadout = 'riot' },
+        { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
+        { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 3, maxPeds = 4, loadout = 'fbi' },
     }
 }
 
 Config.polHelis = {
-    { model = 'polmav', pilots = {"S_M_M_Pilot_02"}, numPilots = 2, peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, numPeds = 2, wantedLevel = 3, spawnChance = 1, loadout = 'airPatrol' },   
+    { model = 'polmav', pilots = {"S_M_M_Pilot_02"}, numPilots = 2, peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, numPeds = 2, wantedLevel = 2, spawnChance = 2, loadout = 'airPatrol' },   
     { model = 'buzzard2', pilots = {"S_M_M_Pilot_02"}, numPilots = 2, peds = {'S_M_M_CIASec_01'}, numPeds = 2, wantedLevel = 3, spawnChance = 1, loadout = 'airPatrol' },   
     { model = 'polmav', pilots = {"S_M_M_Pilot_02"}, numPilots = 2, peds = {'S_M_Y_Swat_01'}, numPeds = 2, wantedLevel = 4, spawnChance = 1, loadout = 'airPatrol' }, 
 }

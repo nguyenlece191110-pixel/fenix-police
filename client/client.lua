@@ -2136,8 +2136,10 @@ CreateThread(function ()
             -- see the player instead of being able to easily drive right past them while actively wanted without them noticing you. 
             for _, vehicle in pairs(allVehicles) do 
 
-                -- Check for emergency vehicles only
-                if GetVehicleClass(vehicle) == 18 then 
+                -- Check for emergency vehicles and police helicopters
+                local vehModel = GetEntityModel(vehicle)
+                local isPoliceHeli = (vehModel == `polmav` or vehModel == `buzzard2` or vehModel == `hunter`)
+                if GetVehicleClass(vehicle) == 18 or isPoliceHeli then 
                     CreateThread(function () 
                         local carPos = GetEntityCoords(vehicle)
                         local theDriver = GetPedInVehicleSeat(vehicle, -1)

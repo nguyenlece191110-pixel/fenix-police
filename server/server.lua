@@ -170,8 +170,13 @@ local function getRandomVehicle(region, currentWantedLevel)
         local selectedVehicle = candidates[randomIndex]
         local selectedPeds = {}
         
-        -- Use the numPeds variable to spawn that number of peds to go with the car
-        for _ = 1, selectedVehicle.numPeds do
+        -- Use minPeds/maxPeds if configured, otherwise fallback to numPeds
+        local pedCount = selectedVehicle.numPeds or 2
+        if selectedVehicle.minPeds and selectedVehicle.maxPeds then
+            pedCount = math.random(selectedVehicle.minPeds, selectedVehicle.maxPeds)
+        end
+
+        for _ = 1, pedCount do
             -- Use a randomPedIndex to pick a ped from the table of possibilities.
             local randomPedIndex = math.random(1, #selectedVehicle.peds)
             table.insert(selectedPeds, selectedVehicle.peds[randomPedIndex])
