@@ -2556,6 +2556,52 @@ local function handleAmbientPatrols(playerPed)
     end)
 end
 
+-- Custom seconds-based jail handler
+RegisterNetEvent('fenix-police:client:sendToJailSeconds', function(seconds)
+    local jailTime = tonumber(seconds) or 30
+    if jailTime <= 0 then return end
+
+    local prison = Config.PrisonCoords or vector4(1690.5, 2591.3, 45.9, 180.0)
+    local release = Config.PrisonReleaseCoords or vector4(1846.4, 2585.9, 45.7, 270.0)
+
+    CreateThread(function()
+        local playerPed = PlayerPedId()
+        DoScreenFadeOut(500)
+        Wait(600)
+        SetEntityCoords(playerPed, prison.x, prison.y, prison.z, false, false, false, true)
+        SetEntityHeading(playerPed, prison.w)
+        DoScreenFadeIn(500)
+
+        local endTime = GetGameTimer() + (jailTime * 1000)
+        while GetGameTimer() < endTime do
+            Wait(0)
+            playerPed = PlayerPedId()
+            local remaining = math.ceil((endTime - GetGameTimer()) / 1000)
+
+            -- Keep player inside prison yard
+            if #(GetEntityCoords(playerPed) - vector3(prison.x, prison.y, prison.z)) > 65.0 then
+                SetEntityCoords(playerPed, prison.x, prison.y, prison.z, false, false, false, true)
+            end
+
+            SetTextFont(4)
+            SetTextScale(0.45, 0.45)
+            SetTextColour(255, 255, 255, 255)
+            SetTextOutline()
+            SetTextCentre(true)
+            BeginTextCommandDisplayText('STRING')
+            AddTextComponentSubstringPlayerName('Thoi gian o tu con lai: ~r~' .. remaining .. ' giay')
+            EndTextCommandDisplayText(0.5, 0.88)
+        end
+
+        DoScreenFadeOut(500)
+        Wait(600)
+        SetEntityCoords(PlayerPedId(), release.x, release.y, release.z, false, false, false, true)
+        SetEntityHeading(PlayerPedId(), release.w)
+        DoScreenFadeIn(500)
+        QBCore.Functions.Notify('Bạn đã mãn hạn tù!', 'success')
+    end)
+end)
+
 -- Fallback key (X) to raise/lower hands if no other hands-up script is handling it
 if Config.EnableSurrender then
     CreateThread(function()

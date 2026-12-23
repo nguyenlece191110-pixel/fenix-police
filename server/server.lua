@@ -468,13 +468,18 @@ RegisterNetEvent('fenix-police:server:arrestDownedPlayer', function()
     end
 
     if Config.SendToJailOnDowned then
-        local jailTime = Config.ArrestJailTime or 15
-        Player.Functions.SetMetaData('injail', jailTime)
-        TriggerClientEvent('police:client:SendToJail', src, jailTime)
+        local jailSeconds = Config.ArrestJailTime or 30
+        if Config.UseCustomSecondsJail then
+            TriggerClientEvent('fenix-police:client:sendToJailSeconds', src, jailSeconds)
+        else
+            local mins = math.max(1, math.ceil(jailSeconds / 60))
+            Player.Functions.SetMetaData('injail', mins)
+            TriggerClientEvent('police:client:SendToJail', src, mins)
+        end
     end
 end)
 
--- Handcuff, fine $100k, confiscate dirty items, and jail by wanted level when surrendering
+-- Handcuff, fine $100k, confiscate dirty items, and jail by wanted level (in seconds) when surrendering
 RegisterNetEvent('fenix-police:server:surrenderArrest', function(wantedLevel)
     local src = source
     if not Config.EnableSurrender then return end
@@ -496,12 +501,17 @@ RegisterNetEvent('fenix-police:server:surrenderArrest', function(wantedLevel)
         end
     end
 
-    local jailTime = (Config.JailTimesByWantedLevel and Config.JailTimesByWantedLevel[level]) or Config.ArrestJailTime or 15
+    local jailSeconds = (Config.JailTimesByWantedLevel and Config.JailTimesByWantedLevel[level]) or Config.ArrestJailTime or 30
 
     if Config.SendToJailOnSurrender then
-        Player.Functions.SetMetaData('injail', jailTime)
-        TriggerClientEvent('police:client:SendToJail', src, jailTime)
-        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã bị còng tay, phạt $' .. fine .. ' và đi tù ' .. jailTime .. ' phút (' .. level .. ' sao).', 'error')
+        if Config.UseCustomSecondsJail then
+            TriggerClientEvent('fenix-police:client:sendToJailSeconds', src, jailSeconds)
+        else
+            local mins = math.max(1, math.ceil(jailSeconds / 60))
+            Player.Functions.SetMetaData('injail', mins)
+            TriggerClientEvent('police:client:SendToJail', src, mins)
+        end
+        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã bị còng tay, phạt $' .. fine .. ' và đi tù ' .. jailSeconds .. ' giây (' .. level .. ' sao).', 'error')
     else
         TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đầu hàng và bị phạt $' .. fine .. '.', 'primary')
     end

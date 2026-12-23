@@ -253,14 +253,17 @@ Config.SurrenderKey = 73 -- GTA Control ID 73 = X (fallback if no other hands-up
 Config.SurrenderFineAmount = 100000 -- $100,000 fine when surrendering
 Config.SendToJailOnSurrender = true -- Send player to jail after handcuffing on surrender
 
--- JAIL TIME BY WANTED LEVEL (in minutes) --
+-- JAIL TIME BY WANTED LEVEL (in seconds) --
 -- Different sentences based on wanted stars (1 to 5 stars)
+Config.UseCustomSecondsJail = true
+Config.PrisonCoords = vector4(1690.5, 2591.3, 45.9, 180.0) -- Inside Bolingbroke Prison yard
+Config.PrisonReleaseCoords = vector4(1846.4, 2585.9, 45.7, 270.0) -- Outside Bolingbroke gate
 Config.JailTimesByWantedLevel = {
-    [1] = 5,   -- 1 star: 5 minutes
-    [2] = 10,  -- 2 stars: 10 minutes
-    [3] = 20,  -- 3 stars: 20 minutes
-    [4] = 35,  -- 4 stars: 35 minutes
-    [5] = 60,  -- 5 stars: 60 minutes
+    [1] = 15,  -- 1 star: 15 seconds
+    [2] = 30,  -- 2 stars: 30 seconds
+    [3] = 45,  -- 3 stars: 45 seconds
+    [4] = 60,  -- 4 stars: 60 seconds
+    [5] = 90,  -- 5 stars: 90 seconds
 }
 
 -- DIRTY ITEMS CONFISCATION --
