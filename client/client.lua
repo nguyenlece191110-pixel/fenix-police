@@ -222,6 +222,10 @@ local function givePedLoadout(ped, loadout)
             local primaryHash = GetHashKey(primaryWeapon)
             local forceInHand = not (loadout.secondaryWeapons and #loadout.secondaryWeapons > 0)
             GiveWeaponToPed(ped, primaryHash, 999, false, forceInHand)
+            local flsh = Config.weaponFlashlightAttachments and Config.weaponFlashlightAttachments[primaryWeapon]
+            if flsh then
+                GiveWeaponComponentToPed(ped, primaryHash, GetHashKey(flsh))
+            end
         end
     end
 
@@ -230,6 +234,10 @@ local function givePedLoadout(ped, loadout)
         if secondaryWeapon then
             local secondaryHash = GetHashKey(secondaryWeapon)
             GiveWeaponToPed(ped, secondaryHash, 999, false, true)
+            local flsh = Config.weaponFlashlightAttachments and Config.weaponFlashlightAttachments[secondaryWeapon]
+            if flsh then
+                GiveWeaponComponentToPed(ped, secondaryHash, GetHashKey(flsh))
+            end
         end
     end
 
@@ -546,10 +554,49 @@ end
 -- Function to handle if the server tried to delete a vehicle and someone was in driver seat still. 
 RegisterNetEvent('deleteSpawnedVehicleResponseStolen')
 AddEventHandler('deleteSpawnedVehicleResponseStolen', function(vehNetID)
-    -- Add to stolen vehicle list to delete later. 
-    stolenVehicles[vehNetID] = vehNetID
+    -- Add to stolen vehicle list to delete later when abandoned.
+    stolenVehicles[vehNetID] = { vehNetID = vehNetID, timer = 0 }
     if Config.isDebug then print('Added vehicle/heli/air ID ' .. vehNetID .. ' to stolenVehicles table ') end
 end)
+
+-- Cleanup stolen police vehicles once abandoned for Config.stolenVehicleCleanupTimer seconds or far away
+local function handleStolenVehicles(playerPed)
+    local playerCoords = GetEntityCoords(playerPed)
+    local maxTimerCycles = (Config.stolenVehicleCleanupTimer or 180) / Config.scriptFrequencyModulus
+    local maxDist = Config.stolenVehicleCleanupDistance or 300.0
+
+    for vehNetID, data in pairs(stolenVehicles) do
+        local vehicle = NetToVeh(vehNetID)
+        if not DoesEntityExist(vehicle) or vehicle == 0 then
+            stolenVehicles[vehNetID] = nil
+        elseif isVehicleOccupied(vehicle) then
+            data.timer = 0
+        else
+            local vehCoords = GetEntityCoords(vehicle)
+            local dist = #(playerCoords - vehCoords)
+            data.timer = data.timer + 1
+            if dist > maxDist or data.timer >= maxTimerCycles then
+                TriggerServerEvent('deleteSpawnedVehicle', vehNetID)
+                stolenVehicles[vehNetID] = nil
+                if Config.isDebug then print('Cleaned up abandoned stolen police vehicle ID = ' .. vehNetID) end
+            end
+        end
+    end
+end
+
+-- Check if any spawned PD officer is close enough to arrest a downed player
+local function isAnyOfficerNearPlayer(playerCoords, maxRadius)
+    for _, vehicleData in pairs(spawnedVehicles) do
+        for _, officer in pairs(vehicleData.officers) do
+            if DoesEntityExist(officer) and not IsPedDeadOrDying(officer, true) then
+                if #(playerCoords - GetEntityCoords(officer)) <= maxRadius then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
 
 
 
@@ -831,7 +878,7 @@ AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, unitData)
                     SetPedCombatAttributes(officer, 22, true) -- Drag injured peds to safety
                     SetPedCombatAttributes(officer, 46, true) -- Fight armed peds
                     SetPedCombatAbility(officer, 2)
-                    SetPedAccuracy(officer, math.random(10, 30))
+                    SetPedAccuracy(officer, math.random(Config.officerAccuracyMin or 15, Config.officerAccuracyMax or 35))
                     SetPedFiringPattern(officer, 0xD6FF6D61)
                     SetPedGetOutUpsideDownVehicle(officer, true)
 
@@ -1999,6 +2046,7 @@ end
 -- Monitor the player's wanted level and maintain police units
 Citizen.CreateThread(function()
     local wantedTimer = 0
+    local arrestProcessed = false
 
     -- Create a thread that continuously loops
     while true do
@@ -2006,7 +2054,9 @@ Citizen.CreateThread(function()
         Citizen.Wait(Config.scriptFrequency)
         local playerPed = PlayerPedId()
         local wantedLevel = GetPlayerWantedLevel(PlayerId())
-        
+
+        handleStolenVehicles(playerPed)
+
         if wantedLevel > 0 then
 
             -- If police are protected we should check if player is a cop and prevent being wanted
@@ -2018,9 +2068,15 @@ Citizen.CreateThread(function()
                 end
             end
 
-            
-
             if QBCore.Functions.GetPlayerData().metadata['isdead'] or QBCore.Functions.GetPlayerData().metadata['inlaststand'] then
+
+                if Config.ArrestOnDowned and not arrestProcessed then
+                    local pCoords = GetEntityCoords(playerPed)
+                    if isAnyOfficerNearPlayer(pCoords, 80.0) then
+                        arrestProcessed = true
+                        TriggerServerEvent('fenix-police:server:arrestDownedPlayer')
+                    end
+                end
 
                 local vehicle = GetVehiclePedIsIn(playerPed, false)
 
@@ -2068,6 +2124,7 @@ Citizen.CreateThread(function()
 
             end
         else
+            arrestProcessed = false
 
             -- Player is no longer wanted we should set the officers to cruise and then delete them after a time
             if wantedTimer == 0 then
@@ -2129,38 +2186,39 @@ CreateThread(function ()
         if GetPlayerWantedLevel(PlayerId()) >= 1 then 
 
             cleanupCameras = true
+            local playerCoords = GetEntityCoords(PlayerPedId())
+            local detectRadius = Config.cameramanDetectRadius or 150.0
             local allVehicles = QBCore.Functions.GetVehicles()
 
-            -- Loop through all cars and look for emergency vehicles driven by police.
-            -- This will add a cameraman, disabling their vision cone to prevent duplicates on minimap. This will allow cops to actually
-            -- see the player instead of being able to easily drive right past them while actively wanted without them noticing you. 
+            -- Loop through nearby emergency vehicles and police helicopters within detectRadius
             for _, vehicle in pairs(allVehicles) do 
 
-                -- Check for emergency vehicles and police helicopters
                 local vehModel = GetEntityModel(vehicle)
                 local isPoliceHeli = (vehModel == `polmav` or vehModel == `buzzard2` or vehModel == `hunter`)
-                if GetVehicleClass(vehicle) == 18 or isPoliceHeli then 
-                    CreateThread(function () 
-                        local carPos = GetEntityCoords(vehicle)
-                        local theDriver = GetPedInVehicleSeat(vehicle, -1)
-                        if theDriver and theDriver ~= 0 and not IsPedAPlayer(theDriver) then
-                            local carheading = GetEntityHeading(theDriver)
-                            local pedHash = GetHashKey('s_m_y_cop_01')
-                            if loadModel(pedHash) then
-                                local cameraman = CreatePed(6, pedHash, carPos.x, carPos.y, carPos.z+10, carheading, false, false)
-                                if DoesEntityExist(cameraman) then
-                                    SetPedAiBlipHasCone(cameraman, false)  
-                                    SetPedAsCop(cameraman, true)  
-                                    SetEntityInvincible(cameraman, true)
-                                    SetEntityVisible(cameraman, false, 0)
-                                    SetEntityCompletelyDisableCollision(cameraman, true, false)
-                                    
-                                    Wait(250) -- Wait for 1/4 second to allow the cameraman to observe players and allow the game to handle wanted logic
-                                    DeletePed(cameraman) -- Remove the cameraman when done. 
+                if (GetVehicleClass(vehicle) == 18 or isPoliceHeli) and IsVehicleDriveable(vehicle, false) then 
+                    local carPos = GetEntityCoords(vehicle)
+                    if #(playerCoords - carPos) <= detectRadius then
+                        CreateThread(function () 
+                            local theDriver = GetPedInVehicleSeat(vehicle, -1)
+                            if theDriver and theDriver ~= 0 and not IsPedAPlayer(theDriver) then
+                                local carheading = GetEntityHeading(theDriver)
+                                local pedHash = GetHashKey('s_m_y_cop_01')
+                                if loadModel(pedHash) then
+                                    local cameraman = CreatePed(6, pedHash, carPos.x, carPos.y, carPos.z+10, carheading, false, false)
+                                    if DoesEntityExist(cameraman) then
+                                        SetPedAiBlipHasCone(cameraman, false)  
+                                        SetPedAsCop(cameraman, true)  
+                                        SetEntityInvincible(cameraman, true)
+                                        SetEntityVisible(cameraman, false, 0)
+                                        SetEntityCompletelyDisableCollision(cameraman, true, false)
+                                        
+                                        Wait(250) -- Wait for 1/4 second to allow the cameraman to observe players and allow the game to handle wanted logic
+                                        DeletePed(cameraman) -- Remove the cameraman when done. 
+                                    end
                                 end
                             end
-                        end
-                    end)
+                        end)
+                    end
                 end
             end
             Wait(200) -- Wait 1/5th second when wanted

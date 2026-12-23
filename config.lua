@@ -222,6 +222,26 @@ Config.endWantedCleanupTimer = 20
 -- This is the number of times a driver will try to unstick a vehicle before being teleported to the nearest road. 
 Config.maxCloseUnstuckAttempts = 4 
 Config.maxFarUnstuckAttempts = 4
+
+-- STOLEN POLICE VEHICLES CLEANUP --
+-- Distance (meters) and abandoned time (seconds) before a player-stolen police vehicle is cleaned up.
+Config.stolenVehicleCleanupDistance = 300.0
+Config.stolenVehicleCleanupTimer = 180
+
+-- PERFORMANCE / DETECTION --
+-- Max radius around the player to run line-of-sight cameraman detection for emergency vehicles/helis.
+Config.cameramanDetectRadius = 150.0
+
+-- Officer shooting accuracy range (0 - 100)
+Config.officerAccuracyMin = 15
+Config.officerAccuracyMax = 35
+
+-- ARREST / FINE ON DOWNED --
+-- If true, players downed/killed while wanted near police will be fined (and optionally jailed).
+Config.ArrestOnDowned = true
+Config.ArrestFineAmount = 500
+Config.SendToJailOnDowned = false
+Config.ArrestJailTime = 15
 --------------------
 
 
@@ -605,6 +625,34 @@ Config.locations = {
     [50] = { vector3(-168.40, 6318.80, 30.58), type = 'Safes', wanted = 1 },
     [51] = { vector3(168.95, 6644.74, 31.70), type = 'Safes', wanted = 1 },
     [52] = { vector3(-630.5, -237.13, 38.08),type = 'jewelery', wanted = 3},
+    -- Fleeca Banks
+    [53] = { vector3(149.90, -1040.46, 29.37), type = 'fleeca', wanted = 3 },
+    [54] = { vector3(314.19, -278.62, 54.17), type = 'fleeca', wanted = 3 },
+    [55] = { vector3(-2962.58, 482.62, 15.70), type = 'fleeca', wanted = 3 },
+    [56] = { vector3(-350.80, -49.57, 49.04), type = 'fleeca', wanted = 3 },
+    [57] = { vector3(-1212.98, -330.84, 37.78), type = 'fleeca', wanted = 3 },
+    [58] = { vector3(1175.07, 2706.64, 38.09), type = 'fleeca', wanted = 3 },
+    -- Paleto Bay Bank
+    [59] = { vector3(-105.61, 6472.03, 31.63), type = 'paletobank', wanted = 4 },
+    -- Pacific Standard Bank
+    [60] = { vector3(253.83, 221.05, 106.29), type = 'pacificbank', wanted = 5 },
+}
+
+-- Flashlight / tactical attachments automatically applied to police weapons when spawned
+Config.weaponFlashlightAttachments = {
+    weapon_pistol = 'COMPONENT_AT_PI_FLSH',
+    weapon_combatpistol = 'COMPONENT_AT_PI_FLSH',
+    weapon_pistol_mk2 = 'COMPONENT_AT_PI_FLSH_02',
+    weapon_heavypistol = 'COMPONENT_AT_PI_FLSH',
+    weapon_pistol50 = 'COMPONENT_AT_PI_FLSH',
+    weapon_pumpshotgun = 'COMPONENT_AT_AR_FLSH',
+    weapon_carbinerifle = 'COMPONENT_AT_AR_FLSH',
+    weapon_carbinerifle_mk2 = 'COMPONENT_AT_AR_FLSH',
+    weapon_smg = 'COMPONENT_AT_AR_FLSH',
+    weapon_combatpdw = 'COMPONENT_AT_AR_FLSH',
+    weapon_assaultshotgun = 'COMPONENT_AT_AR_FLSH',
+    weapon_combatshotgun = 'COMPONENT_AT_AR_FLSH',
+    weapon_marksmanrifle = 'COMPONENT_AT_AR_FLSH',
 }
 
 

@@ -412,3 +412,25 @@ AddEventHandler('fenix:server:trigger', function(pdata, alertData)
         end
     end  
 end)
+
+-- Fine / jail downed player caught by AI police
+RegisterNetEvent('fenix-police:server:arrestDownedPlayer', function()
+    local src = source
+    if not Config.ArrestOnDowned then return end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+
+    local fine = Config.ArrestFineAmount or 0
+    if fine > 0 then
+        local removed = Player.Functions.RemoveMoney('bank', fine, 'fenix-police-fine')
+        if not removed then
+            Player.Functions.RemoveMoney('cash', fine, 'fenix-police-fine')
+        end
+        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã bị cảnh sát xử phạt $' .. fine .. ' vì chống đối truy nã.', 'error')
+    end
+
+    if Config.SendToJailOnDowned then
+        TriggerClientEvent('police:client:SendToJail', src, Config.ArrestJailTime or 15)
+    end
+end)
