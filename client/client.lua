@@ -2563,6 +2563,16 @@ if Config.EnableSurrender then
         while true do
             local playerPed = PlayerPedId()
             if GetPlayerWantedLevel(PlayerId()) > 0 and not IsPedInAnyVehicle(playerPed, false) then
+                if not isSurrendering and isPlayerHandsUp(playerPed) and not IsPedArmed(playerPed, 4) then
+                    isSurrendering = true
+                    setAllOfficersSurrenderState(true, playerPed)
+                    QBCore.Functions.Notify('Bạn đang giơ tay đầu hàng! Cảnh sát đã ngừng bắn...', 'primary')
+                elseif isSurrendering and (not isPlayerHandsUp(playerPed) or IsPedArmed(playerPed, 4)) then
+                    isSurrendering = false
+                    setAllOfficersSurrenderState(false, playerPed)
+                    QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
+                end
+
                 if IsControlJustPressed(0, Config.SurrenderKey or 73) then
                     Wait(100) -- Let external hands-up scripts (e.g. qb-smallresources) run first if present
                     if selfHandsUp then
@@ -2722,12 +2732,29 @@ Citizen.CreateThread(function()
                     end
 
                     if caught then
+                        local arrestWantedLevel = wantedLevel
                         isSurrendering = false
                         arrestProcessed = true
                         setAllOfficersSurrenderState(false, playerPed)
+
+                        -- Handcuff animation & brief freeze before sending to jail
+                        RequestAnimDict('mp_arresting')
+                        local t = 0
+                        while not HasAnimDictLoaded('mp_arresting') and t < 50 do
+                            Wait(20)
+                            t = t + 1
+                        end
+                        FreezeEntityPosition(playerPed, true)
+                        if HasAnimDictLoaded('mp_arresting') then
+                            TaskPlayAnim(playerPed, 'mp_arresting', 'idle', 8.0, -8.0, 2000, 49, 0, false, false, false)
+                        end
+                        QBCore.Functions.Notify('Cảnh sát đã còng tay bạn và đang áp giải vào tù...', 'error')
+                        Wait(2000)
+                        FreezeEntityPosition(playerPed, false)
+
                         ClearPedTasks(playerPed)
                         ClearPlayerWantedLevel(PlayerId())
-                        TriggerServerEvent('fenix-police:server:surrenderArrest')
+                        TriggerServerEvent('fenix-police:server:surrenderArrest', arrestWantedLevel)
                     end
                 end
             else

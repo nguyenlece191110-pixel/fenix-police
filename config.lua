@@ -242,7 +242,7 @@ Config.officerAccuracyMax = 35
 -- ARREST / FINE ON DOWNED --
 -- If true, players downed/killed while wanted near police will be fined (and optionally jailed).
 Config.ArrestOnDowned = true
-Config.ArrestFineAmount = 500
+Config.ArrestFineAmount = 100000
 Config.SendToJailOnDowned = false
 Config.ArrestJailTime = 15
 
@@ -250,7 +250,54 @@ Config.ArrestJailTime = 15
 -- Automatically triggers surrender when unarmed, on foot, and raising hands (e.g. pressing X).
 Config.EnableSurrender = true
 Config.SurrenderKey = 73 -- GTA Control ID 73 = X (fallback if no other hands-up script is active)
-Config.SurrenderDiscount = 0.5 -- 50% fine discount when surrendering
+Config.SurrenderFineAmount = 100000 -- $100,000 fine when surrendering
+Config.SendToJailOnSurrender = true -- Send player to jail after handcuffing on surrender
+
+-- JAIL TIME BY WANTED LEVEL (in minutes) --
+-- Different sentences based on wanted stars (1 to 5 stars)
+Config.JailTimesByWantedLevel = {
+    [1] = 5,   -- 1 star: 5 minutes
+    [2] = 10,  -- 2 stars: 10 minutes
+    [3] = 20,  -- 3 stars: 20 minutes
+    [4] = 35,  -- 4 stars: 35 minutes
+    [5] = 60,  -- 5 stars: 60 minutes
+}
+
+-- DIRTY ITEMS CONFISCATION --
+-- When surrendering or downed by PD, only items in this list are confiscated; all clean items are kept.
+Config.ConfiscateDirtyItems = true
+Config.DirtyItems = {
+    'markedbills',
+    'dirty_money',
+    'black_money',
+    'weed_brick',
+    'weed_white-widow',
+    'weed_skunk',
+    'weed_purple-haze',
+    'weed_og-kush',
+    'weed_amnesia',
+    'weed_ak47',
+    'cokebaggy',
+    'coke_brick',
+    'coke_small_brick',
+    'crack_baggy',
+    'xtcbaggy',
+    'meth',
+    'oxy',
+    'rolex',
+    'diamond_ring',
+    'goldchain',
+    '10kgoldchain',
+    'cryptostick',
+    'thermite',
+    'trojan_usb',
+    'electronickit',
+    'gatecrack',
+    'security_card_01',
+    'security_card_02',
+    'lockpick',
+    'advancedlockpick',
+}
 
 -- HELICOPTER SEARCHLIGHT --
 -- Police helicopters automatically turn on their searchlight at night (20:00 - 06:00).

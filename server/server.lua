@@ -417,6 +417,37 @@ AddEventHandler('fenix:server:trigger', function(pdata, alertData)
     end  
 end)
 
+-- Helper: Confiscate dirty/illegal items while keeping all clean items
+local function confiscateDirtyItems(src, Player)
+    if not Config.ConfiscateDirtyItems or not Config.DirtyItems or not Player then return 0 end
+
+    local dirtyLookup = {}
+    for _, itemName in ipairs(Config.DirtyItems) do
+        dirtyLookup[itemName] = true
+    end
+
+    local confiscatedCount = 0
+    local items = Player.PlayerData.items
+    if items then
+        for slot, item in pairs(items) do
+            if item and item.name and dirtyLookup[item.name] and (item.amount or 0) > 0 then
+                local removed = Player.Functions.RemoveItem(item.name, item.amount, slot)
+                if removed then
+                    confiscatedCount = confiscatedCount + item.amount
+                    if QBCore.Shared and QBCore.Shared.Items and QBCore.Shared.Items[item.name] then
+                        TriggerClientEvent('inventory:client:ItemBox', src, QBCore.Shared.Items[item.name], 'remove', item.amount)
+                    end
+                end
+            end
+        end
+    end
+
+    if confiscatedCount > 0 then
+        TriggerClientEvent('QBCore:Notify', src, 'Cảnh sát đã tịch thu ' .. confiscatedCount .. ' món đồ bẩn (đồ sạch được giữ lại).', 'error')
+    end
+    return confiscatedCount
+end
+
 -- Fine / jail downed player caught by AI police
 RegisterNetEvent('fenix-police:server:arrestDownedPlayer', function()
     local src = source
@@ -425,42 +456,53 @@ RegisterNetEvent('fenix-police:server:arrestDownedPlayer', function()
     local Player = QBCore.Functions.GetPlayer(src)
     if not Player then return end
 
-    local fine = Config.ArrestFineAmount or 0
+    confiscateDirtyItems(src, Player)
+
+    local fine = Config.ArrestFineAmount or 100000
     if fine > 0 then
         local removed = Player.Functions.RemoveMoney('bank', fine, 'fenix-police-fine')
         if not removed then
             Player.Functions.RemoveMoney('cash', fine, 'fenix-police-fine')
         end
-        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã bị cảnh sát xử phạt $' .. fine .. ' vì chống đối truy nã.', 'error')
+        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã bị bắn gục và xử phạt $' .. fine .. ' vì chống đối truy nã.', 'error')
     end
 
     if Config.SendToJailOnDowned then
-        TriggerClientEvent('police:client:SendToJail', src, Config.ArrestJailTime or 15)
+        local jailTime = Config.ArrestJailTime or 15
+        Player.Functions.SetMetaData('injail', jailTime)
+        TriggerClientEvent('police:client:SendToJail', src, jailTime)
     end
 end)
 
--- Reduced fine / arrest when player surrenders peacefully
-RegisterNetEvent('fenix-police:server:surrenderArrest', function()
+-- Handcuff, fine $100k, confiscate dirty items, and jail by wanted level when surrendering
+RegisterNetEvent('fenix-police:server:surrenderArrest', function(wantedLevel)
     local src = source
     if not Config.EnableSurrender then return end
 
     local Player = QBCore.Functions.GetPlayer(src)
     if not Player then return end
 
-    local baseFine = Config.ArrestFineAmount or 500
-    local fine = math.floor(baseFine * (Config.SurrenderDiscount or 0.5))
+    local level = tonumber(wantedLevel) or 1
+    if level < 1 then level = 1 end
+    if level > 5 then level = 5 end
+
+    confiscateDirtyItems(src, Player)
+
+    local fine = Config.SurrenderFineAmount or 100000
     if fine > 0 then
         local removed = Player.Functions.RemoveMoney('bank', fine, 'fenix-police-surrender')
         if not removed then
             Player.Functions.RemoveMoney('cash', fine, 'fenix-police-surrender')
         end
-        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đầu hàng và được giảm án! Tiền phạt: $' .. fine, 'success')
-    else
-        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đầu hàng cảnh sát.', 'success')
     end
 
-    if Config.SendToJailOnDowned then
-        local jailTime = math.max(1, math.floor((Config.ArrestJailTime or 15) * (Config.SurrenderDiscount or 0.5)))
+    local jailTime = (Config.JailTimesByWantedLevel and Config.JailTimesByWantedLevel[level]) or Config.ArrestJailTime or 15
+
+    if Config.SendToJailOnSurrender then
+        Player.Functions.SetMetaData('injail', jailTime)
         TriggerClientEvent('police:client:SendToJail', src, jailTime)
+        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã bị còng tay, phạt $' .. fine .. ' và đi tù ' .. jailTime .. ' phút (' .. level .. ' sao).', 'error')
+    else
+        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đầu hàng và bị phạt $' .. fine .. '.', 'primary')
     end
 end)
