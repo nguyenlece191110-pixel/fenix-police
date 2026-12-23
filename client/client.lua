@@ -867,6 +867,19 @@ AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, unitData)
             SetEntityAsMissionEntity(vehicle, true, true)
             SetVehicleOnGroundProperly(vehicle)
 
+            if Config.policeVehicleSpeedBoost then
+                SetVehicleModKit(vehicle, 0)
+                local engineMod = GetNumVehicleMods(vehicle, 11)
+                if engineMod > 0 then SetVehicleMod(vehicle, 11, engineMod - 1, false) end
+                local brakeMod = GetNumVehicleMods(vehicle, 12)
+                if brakeMod > 0 then SetVehicleMod(vehicle, 12, brakeMod - 1, false) end
+                local transMod = GetNumVehicleMods(vehicle, 13)
+                if transMod > 0 then SetVehicleMod(vehicle, 13, transMod - 1, false) end
+                ToggleVehicleMod(vehicle, 18, true) -- Turbo
+                SetVehicleEnginePowerMultiplier(vehicle, Config.policeVehiclePowerMultiplier or 25.0)
+                ModifyVehicleTopSpeed(vehicle, Config.policeVehicleTopSpeedMultiplier or 15.0)
+            end
+
             spawnedVehicles[vehNetID] = {vehicle = vehicle, officers = {}, officerTasks = {} }
 
             local seatIndex = -1
@@ -893,10 +906,13 @@ AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, unitData)
 
                     -- Set the driver to pursue the player
                     if i == 1 then
-                        TaskVehicleDriveToCoord(officer, vehicle, playerCoords.x, playerCoords.y, playerCoords.z, 30.0, 1, GetEntityModel(vehicle), 787004, 5.0, true)
+                        local chaseSpeed = Config.policeChaseSpeed or 55.0
+                        TaskVehicleDriveToCoord(officer, vehicle, playerCoords.x, playerCoords.y, playerCoords.z, chaseSpeed, 1, GetEntityModel(vehicle), 787004, 5.0, true)
                         spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'DriveToCoord'
                         SetDriverAbility(officer, 1.0)
-                        SetDriverAggressiveness(officer, 0.5)
+                        SetDriverAggressiveness(officer, Config.policeDriverAggressiveness or 0.9)
+                        SetDriveTaskCruiseSpeed(officer, chaseSpeed)
+                        SetDriveTaskMaxCruiseSpeed(officer, chaseSpeed)
                         SetVehicleSiren(vehicle, true)
                         SetSirenKeepOn(vehicle, true)
                     else
@@ -1106,8 +1122,14 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                     if GetPedInVehicleSeat(GetVehiclePedIsIn(officer, false), -1) == officer then 
                         local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                         if taskStatus ~= 'VehicleChase' then  
+                            local chaseSpeed = Config.policeChaseSpeed or 55.0
                             TaskVehicleChase(officer, playerPed)
                             SetTaskVehicleChaseBehaviorFlag(officer, 8, true) -- Turn on boxing and PIT behavior
+                            SetTaskVehicleChaseIdealPursuitDistance(officer, 10.0)
+                            SetDriverAbility(officer, 1.0)
+                            SetDriverAggressiveness(officer, Config.policeDriverAggressiveness or 0.9)
+                            SetDriveTaskCruiseSpeed(officer, chaseSpeed)
+                            SetDriveTaskMaxCruiseSpeed(officer, chaseSpeed)
                             spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'VehicleChase'
                         end
                     else
@@ -1134,8 +1156,14 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                         if GetPedInVehicleSeat(GetVehiclePedIsIn(officer, false), -1) == officer then 
                             local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                             if taskStatus ~= 'VehicleChase' then  
+                                local chaseSpeed = Config.policeChaseSpeed or 55.0
                                 TaskVehicleChase(officer, playerPed)
                                 SetTaskVehicleChaseBehaviorFlag(officer, 8, true)
+                                SetTaskVehicleChaseIdealPursuitDistance(officer, 10.0)
+                                SetDriverAbility(officer, 1.0)
+                                SetDriverAggressiveness(officer, Config.policeDriverAggressiveness or 0.9)
+                                SetDriveTaskCruiseSpeed(officer, chaseSpeed)
+                                SetDriveTaskMaxCruiseSpeed(officer, chaseSpeed)
                                 spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'VehicleChase'
                             end
                         else

@@ -269,6 +269,15 @@ Config.WarrantDurationSeconds = 900 -- 15 minutes
 -- DISPATCH RADIO & ESCALATION --
 Config.EnableDispatchAudio = true
 Config.EnableEscalation = true
+
+-- PD DRIVING & VEHICLE PERFORMANCE --
+-- Chase cruise speed (m/s, 55.0 ~ 198 km/h) and aggressiveness (0.0 - 1.0)
+Config.policeChaseSpeed = 55.0
+Config.policeDriverAggressiveness = 0.9
+-- Boost PD vehicles with max engine/brakes/transmission/turbo + power/top-speed multiplier
+Config.policeVehicleSpeedBoost = true
+Config.policeVehiclePowerMultiplier = 25.0
+Config.policeVehicleTopSpeedMultiplier = 15.0
 --------------------
 
 
