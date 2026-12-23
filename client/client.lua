@@ -74,10 +74,12 @@ local disableAIPolice = nil -- Toggle to turn AI police response on and off if p
 
 
 
+local isPlayerPoliceOfficer
+
 -- EXPORTS --
 function ApplyWantedLevel(level)
     Citizen.CreateThread(function()
-        if Config.PoliceWantedProtection and isPlayerPoliceOfficer then
+        if Config.PoliceWantedProtection and isPlayerPoliceOfficer() then
             -- If wanted protection is enabled and the player is a cop we skip doing anything
         else
             -- Apply wanted
@@ -112,7 +114,7 @@ end)
 
 function SetWantedLevel(level)
     Citizen.CreateThread(function()
-        if Config.PoliceWantedProtection and isPlayerPoliceOfficer then
+        if Config.PoliceWantedProtection and isPlayerPoliceOfficer() then
             -- If wanted protection is enabled and the player is a cop we skip doing anything
         else
             -- Apply wanted
@@ -176,12 +178,103 @@ end
 
 
 
+-- Helper to load a model safely on client
+local function loadModel(modelHash)
+    if not IsModelInCdimage(modelHash) then
+        return false
+    end
+    RequestModel(modelHash)
+    local timeout = 0
+    while not HasModelLoaded(modelHash) and timeout < 100 do
+        Wait(20)
+        timeout = timeout + 1
+    end
+    return HasModelLoaded(modelHash)
+end
+
+-- Helper to select a weighted random item from a list
+local function selectWeightedRandom(items)
+    local totalWeight = 0
+    for _, item in ipairs(items) do
+        totalWeight = totalWeight + item.weight
+    end
+    if totalWeight <= 0 then return nil end
+
+    local randomWeight = math.random() * totalWeight
+    local currentWeight = 0
+
+    for _, item in ipairs(items) do
+        currentWeight = currentWeight + item.weight
+        if randomWeight <= currentWeight then
+            return item.name
+        end
+    end
+    return items[1] and items[1].name or nil
+end
+
+-- Client-side loadout application (weapons, armor, helmet)
+local function givePedLoadout(ped, loadout)
+    if not loadout or not DoesEntityExist(ped) then return end
+
+    if loadout.primaryWeapons and #loadout.primaryWeapons > 0 then
+        local primaryWeapon = selectWeightedRandom(loadout.primaryWeapons)
+        if primaryWeapon then
+            local primaryHash = GetHashKey(primaryWeapon)
+            local forceInHand = not (loadout.secondaryWeapons and #loadout.secondaryWeapons > 0)
+            GiveWeaponToPed(ped, primaryHash, 999, false, forceInHand)
+        end
+    end
+
+    if loadout.secondaryWeapons and #loadout.secondaryWeapons > 0 and math.random() < (loadout.secondaryChance or 0) then
+        local secondaryWeapon = selectWeightedRandom(loadout.secondaryWeapons)
+        if secondaryWeapon then
+            local secondaryHash = GetHashKey(secondaryWeapon)
+            GiveWeaponToPed(ped, secondaryHash, 999, false, true)
+        end
+    end
+
+    if math.random() < (loadout.armorChance or 0) then
+        SetPedArmour(ped, loadout.armorValue or 40)
+    end
+
+    if math.random() < (loadout.helmetChance or 0) then
+        SetPedPropIndex(ped, 0, loadout.helmetModel or 0, 0, true)
+    end
+end
+
+-- Helper to spawn an officer inside a vehicle (with fallback to CreatePed + TaskWarpPedIntoVehicle)
+local function spawnOfficerInVehicle(vehicle, pedModel, seatIndex)
+    local pedHash = GetHashKey(pedModel)
+    if not loadModel(pedHash) then
+        if Config.isDebug then print('Failed to load ped model: ' .. tostring(pedModel)) end
+        return nil
+    end
+
+    local officer = CreatePedInsideVehicle(vehicle, 6, pedHash, seatIndex, true, true)
+    if not DoesEntityExist(officer) then
+        local coords = GetEntityCoords(vehicle)
+        officer = CreatePed(6, pedHash, coords.x, coords.y, coords.z + 1.0, GetEntityHeading(vehicle), true, true)
+        if DoesEntityExist(officer) then
+            TaskWarpPedIntoVehicle(officer, vehicle, seatIndex)
+        end
+    end
+
+    SetModelAsNoLongerNeeded(pedHash)
+
+    if DoesEntityExist(officer) then
+        return officer
+    end
+    return nil
+end
+
 -- Function to get a safe spawn point on a road near the player
 local function getSafeSpawnPoint(playerCoords, minDistance, maxDistance)
     local found = false
     local roadCoords, roadHeading
+    local attempts = 0
 
-    while not found do
+    while not found and attempts < 25 do
+        attempts = attempts + 1
         local offsetX = math.random(minDistance, maxDistance)
         local offsetY = math.random(minDistance, maxDistance)
         if math.random(0, 1) == 0 then offsetX = -offsetX end
@@ -192,9 +285,8 @@ local function getSafeSpawnPoint(playerCoords, minDistance, maxDistance)
         local roadFound, tempRoadCoords, tempRoadHeading = GetClosestVehicleNodeWithHeading(spawnCoords.x, spawnCoords.y, spawnCoords.z, 0, 3.0, 0)
         
         if not roadFound then
-            -- Try any path next nodeType = 1, this approach should prevent cops spawning in fields/racetracks etc. when main roads are available. 
-            -- But still allow for dirt roads, fields, racetracks, parks etc. as a fallback option. 
-            local roadFound, tempRoadCoords, tempRoadHeading = GetClosestVehicleNodeWithHeading(spawnCoords.x, spawnCoords.y, spawnCoords.z, 1, 3.0, 0)
+            -- Try any path next nodeType = 1
+            roadFound, tempRoadCoords, tempRoadHeading = GetClosestVehicleNodeWithHeading(spawnCoords.x, spawnCoords.y, spawnCoords.z, 1, 3.0, 0)
         end
 
         if roadFound then
@@ -328,6 +420,7 @@ end
 function GetVehicleUnstuck(vehicle, isLeft, vehNetID)
     local driver = GetPedInVehicleSeat(vehicle, -1) 
     local maxUnstuckAttempts
+    local playerPed = PlayerPedId()
 
     if DoesEntityExist(driver) then
         local vehicleId = vehicle
@@ -476,6 +569,7 @@ local function spawnHeliUnitNet(wantedLevel, spawnTable)
 
     if not spawnCoords then
         if Config.isDebug then print('No safe spawn point found') end
+        isSpawning = false
         return
     end
 
@@ -488,82 +582,77 @@ end
 
 -- This handles the response from the server after a vehicle and officers are spawned, so they can be tasked and otherwise handled by the client. 
 RegisterNetEvent('spawnPoliceHeliNetResponse')
-AddEventHandler('spawnPoliceHeliNetResponse', function(vehNetID, officers)
+AddEventHandler('spawnPoliceHeliNetResponse', function(vehNetID, unitData)
 
     local playerPed = PlayerPedId()
     local playerCoords = GetEntityCoords(playerPed)   
 
+    if vehNetID and unitData then
+        local vehicle = NetToVeh(vehNetID)
 
-    if vehNetID and officers then
-        local vehicle = NetToVeh(vehNetID) -- Try to set the local vehicle entity from the network ID returned by the server
-
-        -- I've found that one call isn't enough, and it can take multiple NetToVeh calls before it is not nil or = 0 regardless of the time that has passed since spawn. 
         local waitCount = 0
-        while (not vehicle or vehicle == 0) and waitCount < Config.spawnWaitCount do
-            if Config.isDebug then print('HeliSpawn waiting for vehicle = NetToVeh to not be nil or 0') end
+        while (not DoesEntityExist(vehicle) or vehicle == 0) and waitCount < Config.spawnWaitCount do
+            if Config.isDebug then print('HeliSpawn waiting for vehicle = NetToVeh to exist') end
             vehicle = NetToVeh(vehNetID)
             Wait(Config.netWaitTime)
             waitCount = waitCount + 1
         end
-        --if Config.isDebug then print('CLIENT NetToVeh for netID ' ..vehNetID .. ' returned entityID ' .. vehicle)  end
-        --if Config.isDebug then print('CLIENT VehToNet for entityID ' ..vehicle.. ' returned NetID = ' .. VehToNet(vehicle))  end
 
-        NetworkSetNetworkIdDynamic(vehNetID, false)  -- Allow the networked vehicle to be controlled dynamically.
-        SetNetworkIdCanMigrate(vehNetID, false) -- Allow the network ID to be migrated to other clients.
-        SetNetworkIdExistsOnAllMachines(vehNetID, true)
-        SetEntityAsMissionEntity(vehicle, true, true) -- Prevent despawning by game garbage collection
-
-        spawnedHeliUnits[vehNetID] = {vehicle = vehicle, officers = {}, officerTasks = {} }
-
-        for i, pedNetID in ipairs(officers) do 
-            local officer = NetToPed(pedNetID)
-
-            local waitCount = 0
-            while (not officer or officer == 0) and waitCount < Config.spawnWaitCount do
-                if Config.isDebug then print('HeliSpawn waiting for officer = NetToPed to not be nil') end
-                officer = NetToPed(pedNetID)
-                Wait(Config.netWaitTime)
-                waitCount = waitCount + 1
-            end
-            --if Config.isDebug then print('CLIENT NetToPed for netID ' ..pedNetID .. ' returned entityID ' .. officer)  end
-            --if Config.isDebug then print('CLIENT PedToNet for entityID ' ..officer.. ' returned NetID = ' .. PedToNet(officer))  end
-
+        if DoesEntityExist(vehicle) and vehicle ~= 0 then
+            NetworkRequestControlOfEntity(vehicle)
+            SetEntityAsMissionEntity(vehicle, true, true)
             SetHeliBladesFullSpeed(vehicle)
             SetVehicleEngineOn(vehicle, true, true, false)
 
-            NetworkSetNetworkIdDynamic(pedNetID, false) -- Allow the networked ped to be controlled dynamically.
-            SetNetworkIdCanMigrate(pedNetID, false) -- Allow the network ID to be migrated to other clients.
-            SetNetworkIdExistsOnAllMachines(pedNetID, true)
-            SetEntityAsMissionEntity(officer, true, true) -- Prevent despawning by game garbage collection
+            spawnedHeliUnits[vehNetID] = {vehicle = vehicle, officers = {}, officerTasks = {} }
 
-            SetPedAsCop(officer, true)
+            local seatIndex = -1
+            local officerIndex = 0
+            local allCrew = {}
+            for _, m in ipairs(unitData.pilots or {}) do table.insert(allCrew, { model = m, isPilot = true }) end
+            for _, m in ipairs(unitData.peds or {}) do table.insert(allCrew, { model = m, isPilot = false }) end
 
-            if i <= 2 then
-                -- Process pilot and co-pilot. 
-                SetPedCombatAttributes(officer, 52, enabled) -- Can vehicle attack? only works on driver
-                SetPedCombatAttributes(officer, 53, enabled) -- Can use mounted vehicle weapons? only works on driver
-                SetPedCombatAttributes(officer, 85, enabled) -- Prefer air targets to targets on ground       
-                SetPedAccuracy(officer, math.random(20, 30))     
-            else
-                -- Process officers
-                SetPedCombatAttributes(officer, 2, true) -- Allow drive-by shooting.
-                SetPedAccuracy(officer, math.random(10, 20))
-                SetPedFiringPattern(officer, 0x5D60E4E0) -- Set firing pattern to single shot. 
+            for _, crew in ipairs(allCrew) do
+                local officer = spawnOfficerInVehicle(vehicle, crew.model, seatIndex)
+                if officer then
+                    seatIndex = seatIndex + 1
+                    officerIndex = officerIndex + 1
+                    local pedNetID = PedToNet(officer)
+
+                    SetEntityAsMissionEntity(officer, true, true)
+                    SetPedAsCop(officer, true)
+                    SetPedRelationshipGroupHash(officer, `COP`)
+
+                    if crew.isPilot then
+                        GiveWeaponToPed(officer, GetHashKey('weapon_combatpistol'), 999, false, false)
+                        SetPedCombatAttributes(officer, 52, true)
+                        SetPedCombatAttributes(officer, 53, true)
+                        SetPedCombatAttributes(officer, 85, true)
+                        SetPedAccuracy(officer, math.random(20, 30))
+                    else
+                        givePedLoadout(officer, Config.loadouts[unitData.loadout])
+                        SetPedCombatAttributes(officer, 2, true)
+                        SetPedAccuracy(officer, math.random(10, 20))
+                        SetPedFiringPattern(officer, 0x5D60E4E0)
+                    end
+
+                    if officerIndex == 1 then
+                        TaskVehicleDriveToCoord(officer, vehicle, playerCoords.x, playerCoords.y, playerCoords.z, 60.0, 1, GetEntityModel(vehicle), 16777248, 70.0, true)
+                        SetDriverAbility(officer, 1.0)
+                        spawnedHeliUnits[vehNetID].officerTasks[pedNetID] = 'DriveToCoord'
+                    else
+                        spawnedHeliUnits[vehNetID].officerTasks[pedNetID] = 'None'
+                    end
+
+                    spawnedHeliUnits[vehNetID].officers[pedNetID] = officer
+                end
             end
 
-            -- Set the pilot to pursue the player
-            if i == 1 then
-                TaskVehicleDriveToCoord(officer, unit, playerCoords.x, playerCoords.y, playerCoords.z, 60.0, 1, GetEntityModel(unit), 16777248, 70.0, true)
-                SetDriverAbility(officer, 1.0) -- Set driver ability to max.
-                spawnedHeliUnits[vehNetID].officerTasks[pedNetID] = 'DriveToCoord'
-            else
-                spawnedHeliUnits[vehNetID].officerTasks[pedNetID] = 'None'
+            if not next(spawnedHeliUnits[vehNetID].officers) then
+                TriggerServerEvent('deleteSpawnedVehicle', vehNetID)
+                spawnedHeliUnits[vehNetID] = nil
             end
-
-            -- Adds the spawned ped "officer" to the .officers table by key pedNetID so it can be retrieved by key pedNetID later. 
-            spawnedHeliUnits[vehNetID].officers[pedNetID] = officer
         end
-
     end
 
     isSpawning = false
@@ -584,6 +673,7 @@ local function spawnAirUnitNet(wantedLevel, spawnTable)
 
     if not spawnCoords then
         if Config.isDebug then print('No safe spawn point found') end
+        isSpawning = false
         return
     end
 
@@ -596,85 +686,68 @@ end
 
 -- This handles the response from the server after a vehicle and officers are spawned, so they can be tasked and otherwise handled by the client. 
 RegisterNetEvent('spawnPoliceAirNetResponse')
-AddEventHandler('spawnPoliceAirNetResponse', function(vehNetID, officers)
+AddEventHandler('spawnPoliceAirNetResponse', function(vehNetID, unitData)
 
     local playerPed = PlayerPedId()
-    local playerCoords = GetEntityCoords(playerPed)   
 
+    if vehNetID and unitData then
+        local vehicle = NetToVeh(vehNetID)
 
-    if vehNetID and officers then
-        local vehicle = NetToVeh(vehNetID) -- Try to set the local vehicle entity from the network ID returned by the server
-
-        -- I've found that one call isn't enough, and it can take multiple NetToVeh calls before it is not nil or = 0 regardless of the time that has passed since spawn. 
         local waitCount = 0
-        while (not vehicle or vehicle == 0) and waitCount < Config.spawnWaitCount do
-            if Config.isDebug then print('AirSpawn waiting for vehicle = NetToVeh to not be nil or 0') end
+        while (not DoesEntityExist(vehicle) or vehicle == 0) and waitCount < Config.spawnWaitCount do
+            if Config.isDebug then print('AirSpawn waiting for vehicle = NetToVeh to exist') end
             vehicle = NetToVeh(vehNetID)
             Wait(Config.netWaitTime)
             waitCount = waitCount + 1
         end
-        --if Config.isDebug then print('CLIENT NetToVeh for netID ' ..vehNetID .. ' returned entityID ' .. vehicle)  end
-        --if Config.isDebug then print('CLIENT VehToNet for entityID ' ..vehicle.. ' returned NetID = ' .. VehToNet(vehicle))  end
 
-        SetHeliBladesFullSpeed(vehicle)
-        SetVehicleEngineOn(vehicle, true, true, false)
+        if DoesEntityExist(vehicle) and vehicle ~= 0 then
+            NetworkRequestControlOfEntity(vehicle)
+            SetEntityAsMissionEntity(vehicle, true, true)
+            SetHeliBladesFullSpeed(vehicle)
+            SetVehicleEngineOn(vehicle, true, true, false)
+            ControlLandingGear(vehicle, 3)
 
-        NetworkSetNetworkIdDynamic(vehNetID, false)  -- Allow the networked vehicle to be controlled dynamically.
-        SetNetworkIdCanMigrate(vehNetID, false) -- Allow the network ID to be migrated to other clients.
-        SetNetworkIdExistsOnAllMachines(vehNetID, true)
-        SetEntityAsMissionEntity(vehicle, true, true) -- Prevent despawning by game garbage collection
+            spawnedAirUnits[vehNetID] = {vehicle = vehicle, officers = {}, officerTasks = {} }
 
-        spawnedAirUnits[vehNetID] = {vehicle = vehicle, officers = {}, officerTasks = {} }
+            local seatIndex = -1
+            for i, pedModel in ipairs(unitData.pilots or {}) do
+                local officer = spawnOfficerInVehicle(vehicle, pedModel, seatIndex)
+                if officer then
+                    seatIndex = seatIndex + 1
+                    local pedNetID = PedToNet(officer)
 
-        for i, pedNetID in ipairs(officers) do 
-            local officer = NetToPed(pedNetID)
+                    SetEntityAsMissionEntity(officer, true, true)
+                    SetPedAsCop(officer, true)
+                    SetPedRelationshipGroupHash(officer, `COP`)
 
-            local waitCount = 0
-            while (not officer or officer == 0) and waitCount < Config.spawnWaitCount do
-                if Config.isDebug then print('AirSpawn waiting for officer = NetToPed to not be nil') end
-                officer = NetToPed(pedNetID)
-                Wait(Config.netWaitTime)
-                waitCount = waitCount + 1
-            end
-            --if Config.isDebug then print('CLIENT NetToPed for netID ' ..pedNetID .. ' returned entityID ' .. officer)  end
-            --if Config.isDebug then print('CLIENT PedToNet for entityID ' ..officer.. ' returned NetID = ' .. PedToNet(officer))  end
+                    SetPedCombatAttributes(officer, 52, true)
+                    SetPedCombatAttributes(officer, 53, true)
+                    SetPedCombatAttributes(officer, 85, true)
+                    SetPedCombatAttributes(officer, 86, true)
+                    SetPedAccuracy(officer, math.random(20, 30))
 
-            NetworkSetNetworkIdDynamic(pedNetID, false) -- Allow the networked ped to be controlled dynamically.
-            SetNetworkIdCanMigrate(pedNetID, false) -- Allow the network ID to be migrated to other clients.
-            SetNetworkIdExistsOnAllMachines(pedNetID, true)
-            SetEntityAsMissionEntity(officer, true, true) -- Prevent despawning by game garbage collection
+                    GiveWeaponToPed(officer, GetHashKey('weapon_combatpistol'), 999, false, false)
+                    GiveWeaponToPed(officer, `VEHICLE_WEAPON_SPACE_ROCKET`, 50, false, true)
+                    SetCurrentPedVehicleWeapon(officer, `VEHICLE_WEAPON_SPACE_ROCKET`)
 
-            SetPedAsCop(officer, true)
+                    if i == 1 then
+                        TaskPlaneChase(officer, playerPed, 20, 20, 150)
+                        SetDriverAbility(officer, 1.0)
+                        spawnedAirUnits[vehNetID].officerTasks[pedNetID] = 'DriveToCoord'
+                    else
+                        spawnedAirUnits[vehNetID].officerTasks[pedNetID] = 'None'
+                    end
 
-            SetPedCombatAttributes(officer, 52, enabled) -- Can vehicle attack? only works on driver
-            SetPedCombatAttributes(officer, 53, enabled) -- Can use mounted vehicle weapons? only works on driver
-            SetPedCombatAttributes(officer, 85, enabled) -- Prefer air targets to targets on ground
-            SetPedCombatAttributes(officer, 86, enabled) -- Allow dogfighting         
-            SetPedAccuracy(officer, math.random(20, 30))
-
-             -- Give the plane weapons
-            GiveWeaponToPed(officer, `VEHICLE_WEAPON_SPACE_ROCKET`, 50, false, true)
-
-            -- Set the plane to fire weapons at the player vehicle
-            SetCurrentPedVehicleWeapon(officer, `VEHICLE_WEAPON_SPACE_ROCKET`)
-
-            ControlLandingGear(vehicle, 3) -- Retract the gear
-            
-
-            -- Set the pilot to pursue the player
-            if i == 1 then
-                --TaskVehicleDriveToCoord(officer, unit, playerCoords.x, playerCoords.y, playerCoords.z, 100.0, 1, GetEntityModel(unit), 16777248, 70.0, true)
-                TaskPlaneChase(officer, playerPed, 20, 20, 150)
-                SetDriverAbility(officer, 1.0) -- Set driver ability to max.
-                spawnedAirUnits[vehNetID].officerTasks[pedNetID] = 'DriveToCoord'
-            else
-                spawnedAirUnits[vehNetID].officerTasks[pedNetID] = 'None'
+                    spawnedAirUnits[vehNetID].officers[pedNetID] = officer
+                end
             end
 
-            -- Adds the spawned ped "officer" to the .officers table by key pedNetID so it can be retrieved by key pedNetID later. 
-            spawnedAirUnits[vehNetID].officers[pedNetID] = officer
+            if not next(spawnedAirUnits[vehNetID].officers) then
+                TriggerServerEvent('deleteSpawnedVehicle', vehNetID)
+                spawnedAirUnits[vehNetID] = nil
+            end
         end
-
     end
 
     isSpawning = false
@@ -706,6 +779,7 @@ local function spawnPoliceUnitNet(wantedLevel)
     local spawnPoint, spawnHeading = getSafeSpawnPoint(playerCoords, Config.minPoliceSpawnDistance, Config.maxPoliceSpawnDistance) 
     if not spawnPoint then
         if Config.isDebug then print('No safe spawn point found') end
+        isSpawning = false
         return
     end
 
@@ -718,79 +792,76 @@ end
 
 -- This handles the response from the server after a vehicle and officers are spawned, so they can be tasked and otherwise handled by the client. 
 RegisterNetEvent('spawnPoliceUnitNetResponse')
-AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, officers)
+AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, unitData)
 
     local playerPed = PlayerPedId()
     local playerCoords = GetEntityCoords(playerPed)   
 
+    if vehNetID and unitData then
+        local vehicle = NetToVeh(vehNetID)
 
-    if vehNetID and officers then
-        local vehicle = NetToVeh(vehNetID) -- Try to set the local vehicle entity from the network ID returned by the server
-
-        -- I've found that one call isn't enough, and it can take multiple NetToVeh calls before it is not nil or = 0 regardless of the time that has passed since spawn. 
         local waitCount = 0
-        while (not vehicle or vehicle == 0) and waitCount < Config.spawnWaitCount do
-            if Config.isDebug then print('UnitSpawn waiting for vehicle = NetToVeh to not be nil or 0') end
+        while (not DoesEntityExist(vehicle) or vehicle == 0) and waitCount < Config.spawnWaitCount do
+            if Config.isDebug then print('UnitSpawn waiting for vehicle = NetToVeh to exist') end
             vehicle = NetToVeh(vehNetID)
             Wait(Config.netWaitTime)
             waitCount = waitCount + 1
         end
-        --if Config.isDebug then print('CLIENT NetToVeh for netID ' ..vehNetID .. ' returned entityID ' .. vehicle)  end
-        --if Config.isDebug then print('CLIENT VehToNet for entityID ' ..vehicle.. ' returned NetID = ' .. VehToNet(vehicle))  end
 
-        NetworkSetNetworkIdDynamic(vehNetID, false)  -- Allow the networked vehicle to be controlled dynamically.
-        SetNetworkIdCanMigrate(vehNetID, false) -- Allow the network ID to be migrated to other clients.
-        SetNetworkIdExistsOnAllMachines(vehNetID, true)
-        SetEntityAsMissionEntity(vehicle, true, true) -- Prevent despawning by game garbage collection
+        if DoesEntityExist(vehicle) and vehicle ~= 0 then
+            NetworkRequestControlOfEntity(vehicle)
+            SetEntityAsMissionEntity(vehicle, true, true)
+            SetVehicleOnGroundProperly(vehicle)
 
-        spawnedVehicles[vehNetID] = {vehicle = vehicle, officers = {}, officerTasks = {} }
+            spawnedVehicles[vehNetID] = {vehicle = vehicle, officers = {}, officerTasks = {} }
 
-        for i, pedNetID in ipairs(officers) do
-            local officer = NetToPed(pedNetID)
+            local seatIndex = -1
+            for i, pedModel in ipairs(unitData.peds or {}) do
+                local officer = spawnOfficerInVehicle(vehicle, pedModel, seatIndex)
+                if officer then
+                    seatIndex = seatIndex + 1
+                    local pedNetID = PedToNet(officer)
 
-            local waitCount = 0
-            while (not officer or officer == 0) and waitCount < Config.spawnWaitCount do
-                if Config.isDebug then print('UnitSpawn waiting for officer = NetToPed to not be nil') end
-                officer = NetToPed(pedNetID)
-                Wait(Config.netWaitTime)
-                waitCount = waitCount + 1
+                    SetEntityAsMissionEntity(officer, true, true)
+                    SetPedAsCop(officer, true)
+                    SetPedRelationshipGroupHash(officer, `COP`)
+                    SetPedCombatAttributes(officer, 2, true)  -- Able to driveby
+                    SetPedCombatAttributes(officer, 3, true)  -- Can leave vehicles
+                    SetPedCombatAttributes(officer, 5, true)  -- Always fight
+                    SetPedCombatAttributes(officer, 22, true) -- Drag injured peds to safety
+                    SetPedCombatAttributes(officer, 46, true) -- Fight armed peds
+                    SetPedCombatAbility(officer, 2)
+                    SetPedAccuracy(officer, math.random(10, 30))
+                    SetPedFiringPattern(officer, 0xD6FF6D61)
+                    SetPedGetOutUpsideDownVehicle(officer, true)
+
+                    givePedLoadout(officer, Config.loadouts[unitData.loadout])
+
+                    -- Set the driver to pursue the player
+                    if i == 1 then
+                        TaskVehicleDriveToCoord(officer, vehicle, playerCoords.x, playerCoords.y, playerCoords.z, 30.0, 1, GetEntityModel(vehicle), 787004, 5.0, true)
+                        spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'DriveToCoord'
+                        SetDriverAbility(officer, 1.0)
+                        SetDriverAggressiveness(officer, 0.5)
+                        SetVehicleSiren(vehicle, true)
+                        SetSirenKeepOn(vehicle, true)
+                    else
+                        spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'None'
+                    end
+
+                    spawnedVehicles[vehNetID].officers[pedNetID] = officer
+                end
             end
-            --if Config.isDebug then print('CLIENT NetToPed for netID ' ..pedNetID .. ' returned entityID ' .. officer)  end
-            --if Config.isDebug then print('CLIENT PedToNet for entityID ' ..officer.. ' returned NetID = ' .. PedToNet(officer))  end
 
-            NetworkSetNetworkIdDynamic(pedNetID, false) -- Allow the networked ped to be controlled dynamically.
-            SetNetworkIdCanMigrate(pedNetID, false) -- Allow the network ID to be migrated to other clients.
-            SetNetworkIdExistsOnAllMachines(pedNetID, true)
-            SetEntityAsMissionEntity(officer, true, true) -- Prevent despawning by game garbage collection
-
-            SetPedAsCop(officer, true)
-            SetPedCombatAttributes(officer, 2, true) -- Able to driveby
-            SetPedCombatAttributes(officer, 22, true) -- Drag injured peds to safety
-            SetPedAccuracy(officer, math.random(10, 30))
-            SetPedFiringPattern(officer, 0xD6FF6D61) -- Set firing pattern to a more controlled burst. 
-            SetPedGetOutUpsideDownVehicle(officer, true) 
-
-            -- Set the driver to pursue the player
-            if i == 1 then
-                TaskVehicleDriveToCoord(officer, vehicle, playerCoords.x, playerCoords.y, playerCoords.z, 30.0, 1, GetEntityModel(vehicle), 787004, 5.0, true)
-                spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'DriveToCoord'
-                SetDriverAbility(officer, 100.0) -- Set driver ability to max.
-                SetDriverAggressiveness(officer, 0.5)
-                SetSirenKeepOn(vehicle, true)
+            if next(spawnedVehicles[vehNetID].officers) then
+                -- Will check if vehicle is stuck and try to free it. 
+                MonitorVehicle(vehNetID)
             else
-                spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'None'
+                TriggerServerEvent('deleteSpawnedVehicle', vehNetID)
+                spawnedVehicles[vehNetID] = nil
             end
-            
-            -- Adds the spawned ped "officer" to the .officers table by key pedNetID so it can be retrieved by key pedNetID later. 
-            spawnedVehicles[vehNetID].officers[pedNetID] = officer
         end
-
-        -- Will check if vehicle is stuck and try to free it. 
-        MonitorVehicle(vehNetID) 
-
     end
-
-    
 
     isSpawning = false
 
@@ -978,7 +1049,7 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
             if IsPedInAnyVehicle(playerPed, false) then
                 -- Player is in a vehicle
                 if IsPedInAnyVehicle(officer, false) then
-                    if GetPedInVehicleSeat(GetVehiclePedIsIn(officer), -1) == officer then 
+                    if GetPedInVehicleSeat(GetVehiclePedIsIn(officer, false), -1) == officer then 
                         local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                         if taskStatus ~= 'VehicleChase' then  
                             TaskVehicleChase(officer, playerPed)
@@ -994,8 +1065,8 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                     end
                 else
                     local nearbyVehicle = QBCore.Functions.GetClosestVehicle(vector3(officerCoords.x, officerCoords.y, officerCoords.z), 100, false)
-                    if nearbyVehicle then
-                        local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID] -- Only call task once to avoid interrupting peds repeatedly
+                    if nearbyVehicle and nearbyVehicle ~= 0 then
+                        local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                         if taskStatus ~= 'EnterVehicle' then  
                             TaskEnterVehicle(officer, nearbyVehicle, 20000, -1, 1.5, 8, 0)
                             spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'EnterVehicle'
@@ -1006,11 +1077,11 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                 -- Player is on foot
                 if distance > Config.footChaseDistance then
                     if IsPedInAnyVehicle(officer, false) then
-                        if GetPedInVehicleSeat(GetVehiclePedIsIn(officer), -1) == officer then 
+                        if GetPedInVehicleSeat(GetVehiclePedIsIn(officer, false), -1) == officer then 
                             local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                             if taskStatus ~= 'VehicleChase' then  
                                 TaskVehicleChase(officer, playerPed)
-                                SetTaskVehicleChaseBehaviorFlag(officer, 8, true) -- Turn on boxing and PIT behavior
+                                SetTaskVehicleChaseBehaviorFlag(officer, 8, true)
                                 spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'VehicleChase'
                             end
                         else
@@ -1020,14 +1091,27 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                                 spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'CombatPed'
                             end    
                         end
+                    else
+                        local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
+                        if taskStatus ~= 'CombatPed' then
+                            TaskCombatPed(officer, playerPed, 0, 16)
+                            spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'CombatPed'
+                        end
                     end
                 else
-                    local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
-                    if taskStatus ~= 'CombatPed' then  
-                        TaskGoToEntity(officer, playerPed, -1, 5.0, 2.0, 1073741824, 0)
-                        TaskCombatPed(officer, playerPed, 0, 16)
-                        spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'CombatPed'
-                    end      
+                    if IsPedInAnyVehicle(officer, false) then
+                        local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
+                        if taskStatus ~= 'LeaveVehicle' then
+                            TaskLeaveVehicle(officer, GetVehiclePedIsIn(officer, false), 256)
+                            spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'LeaveVehicle'
+                        end
+                    else
+                        local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
+                        if taskStatus ~= 'CombatPed' then  
+                            TaskCombatPed(officer, playerPed, 0, 16)
+                            spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'CombatPed'
+                        end
+                    end
                 end
             end
         end
@@ -1262,12 +1346,7 @@ local function checkDeadPeds()
             end
             if not DoesEntityExist(officer) or officer == 0 then
                 if Config.isDebug then print('CheckDeadUnit ped ID ' .. pedNetID .. ' NetToPed still nil or 0, gave up ') end
-            end
-            --if Config.isDebug then print('CLIENT NetToPed for netID ' ..pedNetID .. ' returned entityID ' .. officer)  end
-            --if Config.isDebug then print('CLIENT PedToNet for entityID ' ..officer.. ' returned NetID = ' .. PedToNet(officer))  end
-
-
-            if IsPedDeadOrDying(officer, true) then
+            elseif IsPedDeadOrDying(officer, true) then
                 local deadPed = deadPeds[pedNetID]
                 --If they are already added don't add them again
                 if not deadPed then
@@ -1828,7 +1907,7 @@ local function UpdateDispatchServices()
                 RemoveVehiclesFromGeneratorsInArea(335.2616 - 300.0, -1432.455 - 300.0, 46.51 - 300.0, 335.2616 + 300.0, -1432.455 + 300.0, 346.51)
                 RemoveVehiclesFromGeneratorsInArea(441.8465 - 500.0, -987.99 - 500.0, 30.68 -500.0, 441.8465 + 500.0, -987.99 + 500.0, 30.68 + 500.0)
                 RemoveVehiclesFromGeneratorsInArea(316.79 - 300.0, -592.36 - 300.0, 43.28 - 300.0, 316.79 + 300.0, -592.36 + 300.0, 43.28 + 300.0)
-                RemoveVehiclesFromGeneratorsInArea(-2150.44 - 500.0, 3075.99 - 500.0, 32.8 - 500.0, -2150.44 + 500.0, -3075.99 + 500.0, 32.8 + 500.0)
+                RemoveVehiclesFromGeneratorsInArea(-2150.44 - 500.0, 3075.99 - 500.0, 32.8 - 500.0, -2150.44 + 500.0, 3075.99 + 500.0, 32.8 + 500.0)
                 RemoveVehiclesFromGeneratorsInArea(-1108.35 - 300.0, 4920.64 - 300.0, 217.2 - 300.0, -1108.35 + 300.0, 4920.64 + 300.0, 217.2 + 300.0)
                 RemoveVehiclesFromGeneratorsInArea(-458.24 - 300.0, 6019.81 - 300.0, 31.34 - 300.0, -458.24 + 300.0, 6019.81 + 300.0, 31.34 + 300.0)
                 RemoveVehiclesFromGeneratorsInArea(1854.82 - 300.0, 3679.4 - 300.0, 33.82 - 300.0, 1854.82 + 300.0, 3679.4 + 300.0, 33.82 + 300.0)
@@ -1888,7 +1967,7 @@ RegisterNetEvent('fenix-police:updateCopsOnline', function(polCount)
 end)
 
 -- checks if a player is one of the police jobs configured and returns true if they are.
-local function isPlayerPoliceOfficer()
+function isPlayerPoliceOfficer()
 
     local playerData = QBCore.Functions.GetPlayerData()
     local isPolice = false
@@ -2062,18 +2141,22 @@ CreateThread(function ()
                     CreateThread(function () 
                         local carPos = GetEntityCoords(vehicle)
                         local theDriver = GetPedInVehicleSeat(vehicle, -1)
-                        if theDriver then
+                        if theDriver and theDriver ~= 0 and not IsPedAPlayer(theDriver) then
                             local carheading = GetEntityHeading(theDriver)
                             local pedHash = GetHashKey('s_m_y_cop_01')
-                            local cameraman = CreatePed(0, pedHash, carPos.x, carPos.y, carPos.z+10, carheading, false, false)
-                            SetPedAiBlipHasCone(cameraman, false)  
-                            SetPedAsCop(cameraman)  
-                            SetEntityInvincible(cameraman, true)
-                            SetEntityVisible(cameraman, false, 0)
-                            SetEntityCompletelyDisableCollision(cameraman, true, false)
-                            
-                            Wait(250) -- Wait for 1/4 second to allow the cameraman to observe players and allow the game to handle wanted logic
-                            DeletePed(cameraman) -- Remove the cameraman when done. 
+                            if loadModel(pedHash) then
+                                local cameraman = CreatePed(6, pedHash, carPos.x, carPos.y, carPos.z+10, carheading, false, false)
+                                if DoesEntityExist(cameraman) then
+                                    SetPedAiBlipHasCone(cameraman, false)  
+                                    SetPedAsCop(cameraman, true)  
+                                    SetEntityInvincible(cameraman, true)
+                                    SetEntityVisible(cameraman, false, 0)
+                                    SetEntityCompletelyDisableCollision(cameraman, true, false)
+                                    
+                                    Wait(250) -- Wait for 1/4 second to allow the cameraman to observe players and allow the game to handle wanted logic
+                                    DeletePed(cameraman) -- Remove the cameraman when done. 
+                                end
+                            end
                         end
                     end)
                 end

@@ -146,15 +146,18 @@ end
 
 -- Function to select a random vehicle and its peds based on wanted level and spawn chance
 local function getRandomVehicle(region, currentWantedLevel)
+    local regionVehicles = Config.vehiclesByRegion[region]
+    if not regionVehicles then
+        return nil
+    end
+
     local candidates = {}
 
     -- Loop through each vehicle in the table returned by region.
-    for _, vehicle in ipairs(Config.vehiclesByRegion[region]) do
+    for _, vehicle in ipairs(regionVehicles) do
         -- Check if the vehicle is applicable at the current wanted level and skip it if not.
         if currentWantedLevel >= vehicle.wantedLevel then
-            -- If applicable create a table of candidates to select from randomly later. This is how the spawnChance variable
-            -- is used. If picking a random value from a table that has 10 entries, and 9 of those entries are for the same car model
-            -- then we have a 9 in 10 chance to spawn that model. 
+            -- If applicable create a table of candidates to select from randomly later.
             for _ = 1, vehicle.spawnChance do
                 table.insert(candidates, vehicle)
             end
@@ -184,91 +187,7 @@ end
 
 
 
--- LOADOUT AND COMBAT FUNCTIONS --
-
--- Function to select a weighted random item from a list
-local function selectWeightedRandom(items)
-    local totalWeight = 0
-    for _, item in ipairs(items) do
-        totalWeight = totalWeight + item.weight
-    end
-
-    local randomWeight = math.random() * totalWeight
-    local currentWeight = 0
-
-    for _, item in ipairs(items) do
-        currentWeight = currentWeight + item.weight
-        if randomWeight <= currentWeight then
-            return item.name
-        end
-    end
-end
-
-
-
-
--- Function to give a loadout to a ped
-local function givePedLoadout(ped, loadout)
-    -- Select a weighted random primary weapon
-    local primaryWeapon = selectWeightedRandom(loadout.primaryWeapons)
-
-    local waitCount = 0
-    local currentWeapon = GetCurrentPedWeapon(ped) 
-    
-    while currentWeapon ~= GetHashKey(primaryWeapon) and waitCount < Config.spawnWaitCount do
-        if #loadout.secondaryWeapons > 0 then
-            GiveWeaponToPed(ped, GetHashKey(primaryWeapon), 999, false, false)
-        else
-            GiveWeaponToPed(ped, GetHashKey(primaryWeapon), 999, false, true) -- force in hand if only weapon
-        end
-        Wait(100)
-        currentWeapon = GetCurrentPedWeapon(ped) 
-        waitCount = waitCount + 1
-    end
-
-    -- Randomly select a secondary weapon based on secondaryChance
-    if math.random() < loadout.secondaryChance and #loadout.secondaryWeapons > 0 then
-        local secondaryWeapon = selectWeightedRandom(loadout.secondaryWeapons)
-
-        waitCount = 0
-        currentWeapon = GetCurrentPedWeapon(ped) 
-        
-        while currentWeapon ~= GetHashKey(secondaryWeapon) and waitCount < Config.spawnWaitCount do
-            GiveWeaponToPed(ped, GetHashKey(secondaryWeapon), 999, false, true)  
-            Wait(100)
-            currentWeapon = GetCurrentPedWeapon(ped) 
-            waitCount = waitCount + 1
-        end
-
-    else
-        
-        
-    end
-
-    -- Add body armor based on armorChance
-    if math.random() < loadout.armorChance then
-        SetPedArmour(ped, loadout.armorValue)
-    end
-
-    -- Add helmet based on helmetChance
-    if math.random() < loadout.helmetChance then
-        SetPedPropIndex(ped, 0, loadout.helmetModel, 0, true)
-    end
-end
-
-
-
-
--- Function to add a weapon with attachments to a ped
-local function giveWeaponWithAttachments(ped, weaponHash, attachments)
-    -- Give the weapon to the ped
-    GiveWeaponToPed(ped, GetHashKey(weaponHash), 999, false, true)
-
-    -- Add each attachment to the weapon
-    for _, attachment in ipairs(attachments) do
-        GiveWeaponComponentToPed(ped, GetHashKey(weaponHash), GetHashKey(attachment))
-    end
-end
+-- LOADOUT AND COMBAT FUNCTIONS (handled client-side) --
 
 
 
@@ -289,139 +208,45 @@ end
 RegisterNetEvent('spawnPoliceUnitNet')
 AddEventHandler('spawnPoliceUnitNet', function(wantedLevel, playerCoords, regionCode, spawnPoint, spawnHeading)
     local src = source
-    local seatIndex = -1
 
-    -- Variable will be set true as soon as a vehicle has a driver. I'm less worried about a crew member not warping in properly.
-    local vehicleCrewed = false
-    local hasDriverCount = 0
-    local vehNetID = nil
-    local officers = {}
-
-    while (not vehicleCrewed) and hasDriverCount < Config.hasDriverWaitCount do
-
-
-        vehNetID = nil
-
-        -- Pick the vehicle to choose to spawn for this region, vehicle determines which peds spawn with it, and the peds determine combat behavior and weapons. 
-        local selectedEntry = getRandomVehicle(regionCode, wantedLevel)
-        if not selectedEntry then
-            if Config.isDebug then print('No suitable vehicle found for the given wanted level.') end
-            return
-        end
-        local vehicleHash = GetHashKey(selectedEntry.vehicle.model)
-
-
-        local vehicle = CreateVehicleServerSetter(vehicleHash, 'automobile', spawnPoint.x, spawnPoint.y, spawnPoint.z, spawnHeading)
-        local waitCount = 0 
-        while not DoesEntityExist(vehicle) and waitCount < Config.spawnWaitCount do
-            Wait(10)
-            waitCount = waitCount + 1
-        end
-        if not DoesEntityExist(vehicle) then
-            if Config.isDebug then print('Spawning '..selectedEntry.vehicle.model.. ' failed.') end
-            return
-        end
-        --NetworkRegisterEntityAsNetworked(vehicle)
-        vehNetID = NetworkGetNetworkIdFromEntity(vehicle)
-
-        if Config.isDebug then print('NET vehicle ' .. selectedEntry.vehicle.model.. ' spawned with vehNetID = ' ..vehNetID) end
-
-        SetEntityDistanceCullingRadius(vehicle, 10000.0)
-        
-
-        officers = {}
-
-        for _, pedModel in ipairs(selectedEntry.peds) do
-
-
-            local pedHash = GetHashKey(pedModel)
-
-            -- Create officers
-            --local officer = CreatePedInsideVehicle(vehicle, 4, pedHash, seatIndex, true, true) -- This did NOT work, it fails far too often and gets stuck spawning empty vehicles. 
-
-            local warpCount = 0
-            
-            local pedInSeat = nil
-            while (not pedInSeat or pedInSeat == 0) and warpCount < Config.warpWaitCount do
-
-                local officer = CreatePed(4, pedHash, spawnPoint.x+20, spawnPoint.y+20, spawnPoint.z, spawnHeading, true, true)
-                local waitCount = 0
-                while not DoesEntityExist(officer) and waitCount < Config.spawnWaitCount do
-                    if Config.isDebug then print('Waiting to spawn officer...') end
-                    officer = CreatePed(4, pedHash, spawnPoint.x+20, spawnPoint.y+20, spawnPoint.z, spawnHeading, true, true)
-                    Wait(10)
-                    waitCount = waitCount + 1
-                end
-                if not DoesEntityExist(officer) then
-                    if Config.isDebug then print('Spawning '..pedModel.. ' failed.') end
-                    return
-                end
-                SetEntityDistanceCullingRadius(officer, 10000.0)
-                Wait(50)
-                TaskWarpPedIntoVehicle(officer, vehicle, seatIndex)
-                Wait(50)
-                pedInSeat = GetPedInVehicleSeat(vehicle, seatIndex)
-                local waitCount = 0
-                while (not pedInSeat or pedInSeat == 0) and waitCount < Config.spawnWaitCount do
-                    -- Try warping them again
-                    if Config.isDebug then print('Officer failed to warp into ' .. selectedEntry.vehicle.model .. ' vehNetID = ' .. vehNetID .. ' seat = ' .. seatIndex .. ' trying again ' .. waitCount) end
-                    TaskWarpPedIntoVehicle(officer, vehicle, seatIndex)
-                    Wait(20)
-                    pedInSeat = GetPedInVehicleSeat(vehicle, seatIndex)
-                    waitCount = waitCount + 1
-                end
-
-                if (not pedInSeat or pedInSeat == 0) then
-                    -- Delete the officer and start over with a fresh one until they warp into the vehicle properly.
-                    if Config.isDebug then print('Officer failed to warp into ' .. selectedEntry.vehicle.model .. ' vehNetID = ' .. vehNetID .. ' too many times, deleting entity and starting over ') end
-                    DeleteEntity(officer)
-                    Wait(100)
-                    warpCount = warpCount + 1
-                else
-                    -- Put this here so if a ped fails to be warped in it will still fill the driver seat first.
-                    seatIndex = seatIndex + 1 -- Increase seat index so each seat is filled from driver, to passenger, to rear passengers etc.
-
-                    -- Network setup for officer
-                    local pedNetID = NetworkGetNetworkIdFromEntity(officer)
-                    if Config.isDebug then print('NET ped ' ..pedModel .. ' spawned with pedNetID = ' ..pedNetID .. ' for vehNetID = ' .. vehNetID) end
-
-                    -- Give officer loadout
-                    givePedLoadout(officer, Config.loadouts[selectedEntry.vehicle.loadout])
-
-                    -- Add officer to table to return
-                    table.insert(officers, pedNetID)
-
-                    -- We spawned a ped into the vehicle, ensure vehicleCrewed is true.
-                    vehicleCrewed = true
-                end
-            end
-
-            if not vehicleCrewed then
-                -- Should break the ped loop and move straight to deleting the vehicle. In my experience if the first one fails to warp they all will. 
-                break 
-            end
-
-
-        end
-
-        if not vehicleCrewed then
-            if Config.isDebug then print('Vehicle ' .. selectedEntry.vehicle.model .. ' failed to be crewed, deleting vehNetID = ' .. vehNetID .. ' and starting over ') end
-            DeleteEntity(vehicle)
-            vehNetID = nil
-            Wait(100)
-
-            -- Add 1 and try again
-            hasDriverCount = hasDriverCount + 1   
-        end
-
-        
-
+    local selectedEntry = getRandomVehicle(regionCode, wantedLevel)
+    if not selectedEntry then
+        if Config.isDebug then print('No suitable vehicle found for the given wanted level.') end
+        TriggerClientEvent('spawnPoliceUnitNetResponse', src, nil, nil)
+        return
     end
 
-    
-    -- Return the netIDs to the client
-    TriggerClientEvent('spawnPoliceUnitNetResponse', src, vehNetID, officers)
-    
+    local vehicleHash = GetHashKey(selectedEntry.vehicle.model)
+    local vehType = 'automobile'
+    if selectedEntry.vehicle.model == 'policeb' then
+        vehType = 'bike'
+    end
+
+    local vehicle = CreateVehicleServerSetter(vehicleHash, vehType, spawnPoint.x, spawnPoint.y, spawnPoint.z, spawnHeading or 0.0)
+    local waitCount = 0
+    while not DoesEntityExist(vehicle) and waitCount < Config.spawnWaitCount do
+        Wait(10)
+        waitCount = waitCount + 1
+    end
+
+    if not DoesEntityExist(vehicle) then
+        if Config.isDebug then print('Spawning ' .. selectedEntry.vehicle.model .. ' failed.') end
+        TriggerClientEvent('spawnPoliceUnitNetResponse', src, nil, nil)
+        return
+    end
+
+    local vehNetID = NetworkGetNetworkIdFromEntity(vehicle)
+    if Config.isDebug then print('NET vehicle ' .. selectedEntry.vehicle.model .. ' spawned with vehNetID = ' .. vehNetID) end
+
+    SetEntityDistanceCullingRadius(vehicle, 10000.0)
+
+    local unitData = {
+        peds = selectedEntry.peds,
+        loadout = selectedEntry.vehicle.loadout
+    }
+
+    -- Return the vehNetID and unitData to the client so the client can spawn & task the officers reliably
+    TriggerClientEvent('spawnPoliceUnitNetResponse', src, vehNetID, unitData)
 end)
 
 
@@ -431,206 +256,38 @@ end)
 RegisterNetEvent('spawnPoliceHeliNet')
 AddEventHandler('spawnPoliceHeliNet', function(wantedLevel, playerCoords, spawnPoint, spawnTable)
     local src = source
-    local seatIndex = -1
-    
-    -- Variable will be set true as soon as a vehicle has a driver. I'm less worried about a crew member not warping in properly.
-    local vehicleCrewed = false
-    local hasDriverCount = 0
-    local vehNetID = nil
-    local officers = {}
-    
 
-    while (not vehicleCrewed) and hasDriverCount < Config.hasDriverWaitCount do
-
-        vehNetID = nil
-
-        -- Pick the vehicle to choose to spawn for this region, vehicle determines which peds spawn with it, and the peds determine combat behavior and weapons. 
-        local selectedEntry = getRandomAirUnit(spawnTable, wantedLevel)
-        if not selectedEntry then
-            if Config.isDebug then print('No suitable heli found for the given wanted level.') end
-            return
-        end
-        local vehicleHash = GetHashKey(selectedEntry.unit.model)
-
-        local vehicle = CreateVehicleServerSetter(vehicleHash, 'heli', spawnPoint.x, spawnPoint.y, spawnPoint.z, 0.0)
-        local waitCount = 0 
-        while not DoesEntityExist(vehicle) and waitCount < Config.spawnWaitCount do
-            Wait(10)
-            waitCount = waitCount + 1
-        end
-        if not DoesEntityExist(vehicle) then
-            if Config.isDebug then print('Spawning '..selectedEntry.unit.model.. ' failed.') end
-            return
-        end
-        vehNetID = NetworkGetNetworkIdFromEntity(vehicle)
-
-        SetEntityDistanceCullingRadius(vehicle, 10000.0)
-
-        
-
-        officers = {}
-
-        local pedInSeat = nil
-
-        for _, pedModel in ipairs(selectedEntry.pilots) do
-
-
-            local pedHash = GetHashKey(pedModel)
-
-
-            -- Create pilot
-            local warpCount = 0
-            pedInSeat = nil
-            while (not pedInSeat or pedInSeat == 0) and warpCount < Config.warpWaitCount do
-
-                local officer = CreatePed(4, pedHash, spawnPoint.x+20, spawnPoint.y+20, spawnPoint.z, spawnHeading, true, true)
-                local waitCount = 0
-                while not DoesEntityExist(officer) and waitCount < Config.spawnWaitCount do
-                    if Config.isDebug then print('Waiting to spawn officer...') end
-                    officer = CreatePed(4, pedHash, spawnPoint.x+20, spawnPoint.y+20, spawnPoint.z, spawnHeading, true, true)
-                    Wait(10)
-                    waitCount = waitCount + 1
-                end
-                if not DoesEntityExist(officer) then
-                    if Config.isDebug then print('Spawning '..pedModel.. ' failed.') end
-                    return
-                end
-                SetEntityDistanceCullingRadius(officer, 10000.0)
-                Wait(50)
-                TaskWarpPedIntoVehicle(officer, vehicle, seatIndex)
-                Wait(50)
-                pedInSeat = GetPedInVehicleSeat(vehicle, seatIndex)
-                local waitCount = 0
-                while (not pedInSeat or pedInSeat == 0) and waitCount < Config.spawnWaitCount do
-                    -- Try warping them again
-                    if Config.isDebug then print('Officer failed to warp into ' .. selectedEntry.unit.model .. ' vehNetID = ' .. vehNetID .. ' seat = ' .. seatIndex .. ' trying again ' .. waitCount) end
-                    TaskWarpPedIntoVehicle(officer, vehicle, seatIndex)
-                    Wait(20)
-                    pedInSeat = GetPedInVehicleSeat(vehicle, seatIndex)
-                    waitCount = waitCount + 1
-                end
-
-                if (not pedInSeat or pedInSeat == 0) then
-                    -- Delete the officer and start over with a fresh one until they warp into the vehicle properly.
-                    if Config.isDebug then print('Officer failed to warp into ' .. selectedEntry.unit.model .. ' vehNetID = ' .. vehNetID .. ' too many times, deleting entity and starting over ') end
-                    DeleteEntity(officer)
-                    Wait(100)
-                    warpCount = warpCount + 1
-                else
-                    -- Put this here so if a ped fails to be warped in it will still fill the driver seat first.
-                    seatIndex = seatIndex + 1 -- Increase seat index so each seat is filled from driver, to passenger, to rear passengers etc.
-
-                    -- Network setup for pilot
-                    local pedNetID = NetworkGetNetworkIdFromEntity(officer)
-                    if Config.isDebug then print('NET ped ' ..pedModel .. ' spawned with pedNetID = ' ..pedNetID .. ' for vehNetID = ' .. vehNetID) end
-
-                    -- Give pilot loadout
-                    GiveWeaponToPed(pilot, GetHashKey('weapon_combatpistol'), 999, false, false)
-
-                    -- Add pilot to table to return
-                    table.insert(officers, pedNetID)
-
-                    -- We spawned a ped into the vehicle, ensure vehicleCrewed is true.
-                    vehicleCrewed = true
-                end
-
-            end
-
-            if not vehicleCrewed then
-                -- Should break the ped loop and move straight to deleting the vehicle. In my experience if the first one fails to warp they all will. 
-                break 
-            end
-
-
-            
-
-            --seatIndex = seatIndex + 1 -- Increase seat index so each seat is filled from driver, to passenger, to rear passengers etc.
-        end
-
-        if vehicleCrewed then 
-
-            for _, pedModel in ipairs(selectedEntry.peds) do
-
-
-                local pedHash = GetHashKey(pedModel)
-
-
-                warpCount = 0
-                pedInSeat = nil
-                while (not pedInSeat or pedInSeat == 0) and warpCount < Config.warpWaitCount do
-
-                    local officer = CreatePed(4, pedHash, spawnPoint.x+20, spawnPoint.y+20, spawnPoint.z, spawnHeading, true, true)
-                    local waitCount = 0
-                    while not DoesEntityExist(officer) and waitCount < Config.spawnWaitCount do
-                        if Config.isDebug then print('Waiting to spawn officer...') end
-                        officer = CreatePed(4, pedHash, spawnPoint.x+20, spawnPoint.y+20, spawnPoint.z, spawnHeading, true, true)
-                        Wait(10)
-                        waitCount = waitCount + 1
-                    end
-                    if not DoesEntityExist(officer) then
-                        if Config.isDebug then print('Spawning '..pedModel.. ' failed.') end
-                        return
-                    end
-                    SetEntityDistanceCullingRadius(officer, 10000.0)
-                    Wait(50)
-                    TaskWarpPedIntoVehicle(officer, vehicle, seatIndex)
-                    Wait(50)
-                    pedInSeat = GetPedInVehicleSeat(vehicle, seatIndex)
-                    local waitCount = 0
-                    while (not pedInSeat or pedInSeat == 0) and waitCount < Config.spawnWaitCount do
-                        -- Try warping them again
-                        if Config.isDebug then print('Officer failed to warp into ' .. selectedEntry.unit.model .. ' vehNetID = ' .. vehNetID .. ' seat = ' .. seatIndex .. ' trying again ' .. waitCount) end
-                        TaskWarpPedIntoVehicle(officer, vehicle, seatIndex)
-                        Wait(20)
-                        pedInSeat = GetPedInVehicleSeat(vehicle, seatIndex)
-                        waitCount = waitCount + 1
-                    end
-
-                    if (not pedInSeat or pedInSeat == 0) then
-                        -- Delete the officer and start over with a fresh one until they warp into the vehicle properly.
-                        if Config.isDebug then print('Officer failed to warp into ' .. selectedEntry.unit.model .. ' vehNetID = ' .. vehNetID .. ' too many times, deleting entity and starting over ') end
-                        DeleteEntity(officer)
-                        Wait(100)
-                        warpCount = warpCount + 1
-                    else
-                        -- Put this here so if a ped fails to be warped in it will still fill the driver seat first.
-                        seatIndex = seatIndex + 1 -- Increase seat index so each seat is filled from driver, to passenger, to rear passengers etc.
-
-                        -- Network setup for officer
-                        local pedNetID = NetworkGetNetworkIdFromEntity(officer)
-                        if Config.isDebug then print('NET ped ' ..pedModel .. ' spawned with pedNetID = ' ..pedNetID .. ' for vehNetID = ' .. vehNetID) end
-
-                        -- Give officer loadout
-                        givePedLoadout(officer, Config.loadouts[selectedEntry.unit.loadout])
-
-                        -- Add officer to table to return
-                        table.insert(officers, pedNetID)
-
-                        -- We spawned a ped into the vehicle, ensure vehicleCrewed is true.
-                        vehicleCrewed = true
-
-                    end
-
-                end
-
-                
-                
-                --seatIndex = seatIndex + 1 -- Increase seat index so each seat is filled from driver, to passenger, to rear passengers etc.
-            end
-        end
-
-        if not vehicleCrewed then
-            if Config.isDebug then print('Vehicle ' .. selectedEntry.unit.model .. ' failed to be crewed, deleting vehNetID = ' .. vehNetID .. ' and starting over ') end
-            DeleteEntity(vehicle)
-            vehNetID = nil
-            Wait(100)
-            -- Add 1 and try again
-            hasDriverCount = hasDriverCount + 1   
-        end
+    local selectedEntry = getRandomAirUnit(spawnTable, wantedLevel)
+    if not selectedEntry then
+        if Config.isDebug then print('No suitable heli found for the given wanted level.') end
+        TriggerClientEvent('spawnPoliceHeliNetResponse', src, nil, nil)
+        return
     end
 
-    -- Return the netIDs to the client
-    TriggerClientEvent('spawnPoliceHeliNetResponse', src, vehNetID, officers)
+    local vehicleHash = GetHashKey(selectedEntry.unit.model)
+    local vehicle = CreateVehicleServerSetter(vehicleHash, 'heli', spawnPoint.x, spawnPoint.y, spawnPoint.z, 0.0)
+    local waitCount = 0
+    while not DoesEntityExist(vehicle) and waitCount < Config.spawnWaitCount do
+        Wait(10)
+        waitCount = waitCount + 1
+    end
+
+    if not DoesEntityExist(vehicle) then
+        if Config.isDebug then print('Spawning ' .. selectedEntry.unit.model .. ' failed.') end
+        TriggerClientEvent('spawnPoliceHeliNetResponse', src, nil, nil)
+        return
+    end
+
+    local vehNetID = NetworkGetNetworkIdFromEntity(vehicle)
+    SetEntityDistanceCullingRadius(vehicle, 10000.0)
+
+    local unitData = {
+        pilots = selectedEntry.pilots,
+        peds = selectedEntry.peds,
+        loadout = selectedEntry.unit.loadout
+    }
+
+    TriggerClientEvent('spawnPoliceHeliNetResponse', src, vehNetID, unitData)
 end)
 
 
@@ -640,133 +297,37 @@ end)
 RegisterNetEvent('spawnPoliceAirNet')
 AddEventHandler('spawnPoliceAirNet', function(wantedLevel, playerCoords, spawnPoint, spawnTable)
     local src = source
-    local seatIndex = -1
 
-    -- Variable will be set true as soon as a vehicle has a driver. I'm less worried about a crew member not warping in properly.
-    local vehicleCrewed = false
-    local hasDriverCount = 0
-    local vehNetID = nil
-    local officers = {}
-    
-
-    while (not vehicleCrewed) and hasDriverCount < Config.hasDriverWaitCount do
-
-        vehNetID = nil
-
-        -- Pick the vehicle to choose to spawn for this region, vehicle determines which peds spawn with it, and the peds determine combat behavior and weapons. 
-        local selectedEntry = getRandomAirUnit(spawnTable, wantedLevel)
-        if not selectedEntry then
-            if Config.isDebug then print('No suitable air unit found for the given wanted level.') end
-            return
-        end
-        local vehicleHash = GetHashKey(selectedEntry.unit.model)
-
-        local vehicle = CreateVehicleServerSetter(vehicleHash, 'plane', spawnPoint.x, spawnPoint.y, spawnPoint.z, 0.0)
-        local waitCount = 0 
-        while not DoesEntityExist(vehicle) and waitCount < Config.spawnWaitCount do
-            Wait(10)
-            waitCount = waitCount + 1
-        end
-        if not DoesEntityExist(vehicle) then
-            if Config.isDebug then print('Spawning '..selectedEntry.unit.model.. ' failed.') end
-            return
-        end
-        vehNetID = NetworkGetNetworkIdFromEntity(vehicle)
-
-        SetEntityDistanceCullingRadius(vehicle, 10000.0)
-        
-
-        officers = {}
-
-        for _, pedModel in ipairs(selectedEntry.pilots) do
-
-
-            local pedHash = GetHashKey(pedModel)
-
-
-            local warpCount = 0
-            local pedInSeat = nil
-            while (not pedInSeat or pedInSeat == 0) and warpCount < Config.warpWaitCount do
-
-                local officer = CreatePed(4, pedHash, spawnPoint.x+20, spawnPoint.y+20, spawnPoint.z, spawnHeading, true, true)
-                local waitCount = 0
-                while not DoesEntityExist(officer) and waitCount < Config.spawnWaitCount do
-                    if Config.isDebug then print('Waiting to spawn officer...') end
-                    officer = CreatePed(4, pedHash, spawnPoint.x+20, spawnPoint.y+20, spawnPoint.z, spawnHeading, true, true)
-                    Wait(10)
-                    waitCount = waitCount + 1
-                end
-                if not DoesEntityExist(officer) then
-                    if Config.isDebug then print('Spawning '..pedModel.. ' failed.') end
-                    return
-                end
-                SetEntityDistanceCullingRadius(officer, 10000.0)
-                Wait(50)
-                TaskWarpPedIntoVehicle(officer, vehicle, seatIndex)
-                Wait(50)
-                pedInSeat = GetPedInVehicleSeat(vehicle, seatIndex)
-                local waitCount = 0
-                while (not pedInSeat or pedInSeat == 0) and waitCount < Config.spawnWaitCount do
-                    -- Try warping them again
-                    if Config.isDebug then print('Officer failed to warp into ' .. selectedEntry.unit.model .. ' vehNetID = ' .. vehNetID .. ' seat = ' .. seatIndex .. ' trying again ' .. waitCount) end
-                    TaskWarpPedIntoVehicle(officer, vehicle, seatIndex)
-                    Wait(20)
-                    pedInSeat = GetPedInVehicleSeat(vehicle, seatIndex)
-                    waitCount = waitCount + 1
-                end
-
-                if (not pedInSeat or pedInSeat == 0) then
-                    -- Delete the officer and start over with a fresh one until they warp into the vehicle properly.
-                    if Config.isDebug then print('Officer failed to warp into ' .. selectedEntry.unit.model .. ' vehNetID = ' .. vehNetID .. ' too many times, deleting entity and starting over ') end
-                    DeleteEntity(officer)
-                    Wait(100)
-                    warpCount = warpCount + 1
-                else
-                    -- Put this here so if a ped fails to be warped in it will still fill the driver seat first.
-                    seatIndex = seatIndex + 1 -- Increase seat index so each seat is filled from driver, to passenger, to rear passengers etc.
-
-                    -- Network setup for pilot
-                    local pedNetID = NetworkGetNetworkIdFromEntity(officer)
-                    if Config.isDebug then print('NET ped ' ..pedModel .. ' spawned with pedNetID = ' ..pedNetID .. ' for vehNetID = ' .. vehNetID) end
-
-                    -- Give pilot loadout
-                    GiveWeaponToPed(pilot, GetHashKey('weapon_combatpistol'), 999, false, false)
-
-                    -- Add pilot to table to return
-                    table.insert(officers, pedNetID)
-
-                    -- We spawned a ped into the vehicle, ensure vehicleCrewed is true.
-                    vehicleCrewed = true
-                end
-
-            end
-
-
-            --seatIndex = seatIndex + 1 -- Increase seat index so each seat is filled from driver, to passenger, to rear passengers etc.
-
-            
-            
-
-            if not vehicleCrewed then
-                -- Should break the ped loop and move straight to deleting the vehicle. In my experience if the first one fails to warp they all will. 
-                break 
-            end
-
-        end
-
-        if not vehicleCrewed then
-            if Config.isDebug then print('Vehicle ' .. selectedEntry.unit.model .. ' failed to be crewed, deleting vehNetID = ' .. vehNetID .. ' and starting over ') end
-            DeleteEntity(vehicle)
-            vehNetID = nil
-            Wait(100)
-            -- Add 1 and try again
-            hasDriverCount = hasDriverCount + 1   
-        end
-
+    local selectedEntry = getRandomAirUnit(spawnTable, wantedLevel)
+    if not selectedEntry then
+        if Config.isDebug then print('No suitable air unit found for the given wanted level.') end
+        TriggerClientEvent('spawnPoliceAirNetResponse', src, nil, nil)
+        return
     end
 
-    -- Return the netIDs to the client
-    TriggerClientEvent('spawnPoliceAirNetResponse', src, vehNetID, officers)
+    local vehicleHash = GetHashKey(selectedEntry.unit.model)
+    local vehicle = CreateVehicleServerSetter(vehicleHash, 'plane', spawnPoint.x, spawnPoint.y, spawnPoint.z, 0.0)
+    local waitCount = 0
+    while not DoesEntityExist(vehicle) and waitCount < Config.spawnWaitCount do
+        Wait(10)
+        waitCount = waitCount + 1
+    end
+
+    if not DoesEntityExist(vehicle) then
+        if Config.isDebug then print('Spawning ' .. selectedEntry.unit.model .. ' failed.') end
+        TriggerClientEvent('spawnPoliceAirNetResponse', src, nil, nil)
+        return
+    end
+
+    local vehNetID = NetworkGetNetworkIdFromEntity(vehicle)
+    SetEntityDistanceCullingRadius(vehicle, 10000.0)
+
+    local unitData = {
+        pilots = selectedEntry.pilots,
+        loadout = selectedEntry.unit.loadout
+    }
+
+    TriggerClientEvent('spawnPoliceAirNetResponse', src, vehNetID, unitData)
 end)
 
 
@@ -802,50 +363,46 @@ function GetWantedLevelFromCoords(alertCoords)
         round(alertCoords.z, 2)
     )   
 
-    print("Corrodinates " .. coords)
+    if Config.isDebug then print("Coordinates " .. tostring(coords)) end
     for index, location in pairs(Config.locations) do
         local locCoords = location[1]  -- correctly getting the vector3
-    print("loccoords ".. locCoords)
+        if Config.isDebug then print("loccoords " .. tostring(locCoords)) end
         if locCoords then
             local distance = #(coords - locCoords)
-            print(string.format("Checking location %d: distance = %.2f", index, distance))
+            if Config.isDebug then print(string.format("Checking location %d: distance = %.2f", index, distance)) end
 
             if distance < 20 then -- adjust this threshold as needed
                 return location.wanted
             end
         else
-            print("Warning: No coords found for location index " .. tostring(index))
+            if Config.isDebug then print("Warning: No coords found for location index " .. tostring(index)) end
         end
     end
 
     return nil
 end
 
---Uesed to receive alerts from qbpolice trigger fuction
+--Used to receive alerts from qbpolice trigger function
 --Needs to be added to QB-Police police:server:policeAlert
 RegisterNetEvent('fenix:server:trigger')
-AddEventHandler('fenix:server:trigger', function(pdata,alertData)
-    
-    if alertData.coords then
+AddEventHandler('fenix:server:trigger', function(pdata, alertData)
+    if alertData and alertData.coords then
         local wantedlevel = GetWantedLevelFromCoords({x = alertData.coords.x, y = alertData.coords.y, z = alertData.coords.z })
     
         if wantedlevel then
-            print("Wanted Level for this location is " .. wantedlevel)
+            if Config.isDebug then print("Wanted Level for this location is " .. wantedlevel) end
         else
-            print("No wanted level for this locaiton found.. setting to 1")
-            wantedlevel = 0
+            if Config.isDebug then print("No wanted level for this location found.. setting to 1") end
+            wantedlevel = 1
         end 
 
-        print("getting nearbyplayers")
+        if Config.isDebug then print("getting nearbyplayers") end
         local nearbyPlayers = GetPlayersInRadius({ x = alertData.coords.x, y = alertData.coords.y, z = alertData.coords.z }, 10.0)
-        print("Nearby players: " .. json.encode(nearbyPlayers))   
+        if Config.isDebug then print("Nearby players: " .. json.encode(nearbyPlayers)) end
 
         for _, playerId in ipairs(nearbyPlayers) do
-            print("Player nearby: " .. tostring(playerId))
-        
-            -- You can get more info about the player
-            local ped = GetPlayerPed(playerId)
-            print("Player " .. playerId .. " triggered police, applying wanted level: " .. wantedlevel)
+            if Config.isDebug then print("Player nearby: " .. tostring(playerId)) end
+            if Config.isDebug then print("Player " .. playerId .. " triggered police, applying wanted level: " .. wantedlevel) end
             TriggerClientEvent('fenix-police:client:SetWantedLevel', playerId, wantedlevel)
         end
     end  
