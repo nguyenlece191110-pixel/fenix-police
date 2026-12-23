@@ -244,9 +244,9 @@ Config.SendToJailOnDowned = false
 Config.ArrestJailTime = 15
 
 -- SURRENDER MECHANIC --
--- Players can type /surrender while wanted on foot to give up for a reduced fine.
+-- Automatically triggers surrender when unarmed, on foot, and raising hands (e.g. pressing X).
 Config.EnableSurrender = true
-Config.SurrenderCommand = 'surrender'
+Config.SurrenderKey = 73 -- GTA Control ID 73 = X (fallback if no other hands-up script is active)
 Config.SurrenderDiscount = 0.5 -- 50% fine discount when surrendering
 
 -- HELICOPTER SEARCHLIGHT --

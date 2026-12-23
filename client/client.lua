@@ -2186,39 +2186,50 @@ CreateThread(function()
     end
 end)
 
--- Surrender command (/surrender)
-if Config.EnableSurrender then
-    RegisterCommand(Config.SurrenderCommand or 'surrender', function()
-        local playerPed = PlayerPedId()
-        local wantedLevel = GetPlayerWantedLevel(PlayerId())
-        if wantedLevel <= 0 then
-            QBCore.Functions.Notify('Bạn không bị truy nã.', 'error')
-            return
-        end
-        if IsPedInAnyVehicle(playerPed, false) then
-            QBCore.Functions.Notify('Hãy xuống xe trước khi đầu hàng!', 'error')
-            return
-        end
-        if isSurrendering then
-            isSurrendering = false
-            ClearPedTasks(playerPed)
-            QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
-            return
-        end
+-- Helper to check if player is playing a hands-up animation
+local function isPlayerHandsUp(ped)
+    return IsEntityPlayingAnim(ped, 'missminuteman_1ig_2', 'handsup_base', 3)
+        or IsEntityPlayingAnim(ped, 'random@mugging3', 'handsup_standing_base', 3)
+        or IsEntityPlayingAnim(ped, 'random@arrests@busted', 'idle_a', 3)
+end
 
-        isSurrendering = true
-        SetCurrentPedWeapon(playerPed, `WEAPON_UNARMED`, true)
-        RequestAnimDict('missminuteman_1ig_2')
-        local t = 0
-        while not HasAnimDictLoaded('missminuteman_1ig_2') and t < 50 do
-            Wait(20)
-            t = t + 1
+-- Fallback key (X) to raise/lower hands if no other hands-up script is handling it
+if Config.EnableSurrender then
+    CreateThread(function()
+        local selfHandsUp = false
+        while true do
+            if GetPlayerWantedLevel(PlayerId()) > 0 and not IsPedInAnyVehicle(PlayerPedId(), false) then
+                if IsControlJustPressed(0, Config.SurrenderKey or 73) then
+                    local playerPed = PlayerPedId()
+                    Wait(100) -- Let external hands-up scripts (e.g. qb-smallresources) run first if present
+                    if selfHandsUp then
+                        selfHandsUp = false
+                        ClearPedTasks(playerPed)
+                    elseif not isPlayerHandsUp(playerPed) then
+                        local _, curWeapon = GetCurrentPedWeapon(playerPed, true)
+                        if curWeapon == `WEAPON_UNARMED` or curWeapon == 0 then
+                            RequestAnimDict('missminuteman_1ig_2')
+                            local t = 0
+                            while not HasAnimDictLoaded('missminuteman_1ig_2') and t < 50 do
+                                Wait(20)
+                                t = t + 1
+                            end
+                            if HasAnimDictLoaded('missminuteman_1ig_2') then
+                                TaskPlayAnim(playerPed, 'missminuteman_1ig_2', 'handsup_base', 8.0, -8.0, -1, 49, 0, false, false, false)
+                                selfHandsUp = true
+                            end
+                        end
+                    end
+                end
+                Wait(0)
+            else
+                if selfHandsUp then
+                    selfHandsUp = false
+                end
+                Wait(500)
+            end
         end
-        if HasAnimDictLoaded('missminuteman_1ig_2') then
-            TaskPlayAnim(playerPed, 'missminuteman_1ig_2', 'handsup_base', 8.0, -8.0, -1, 49, 0, false, false, false)
-        end
-        QBCore.Functions.Notify('Bạn đang giơ tay đầu hàng! Đứng yên để cảnh sát tiếp cận...', 'primary')
-    end, false)
+    end)
 end
 
 -- MAIN THREAD --
@@ -2294,14 +2305,19 @@ Citizen.CreateThread(function()
                 end
                 
                 
-            elseif isSurrendering then
-                -- If player draws a weapon or gets in a car, cancel surrender
+            elseif Config.EnableSurrender and not IsPedInAnyVehicle(playerPed, false) and isPlayerHandsUp(playerPed) then
                 local _, curWeapon = GetCurrentPedWeapon(playerPed, true)
-                if IsPedInAnyVehicle(playerPed, false) or (curWeapon ~= `WEAPON_UNARMED` and curWeapon ~= 0) then
-                    isSurrendering = false
-                    ClearPedTasks(playerPed)
-                    QBCore.Functions.Notify('Đầu hàng bị hủy!', 'error')
+                if curWeapon ~= `WEAPON_UNARMED` and curWeapon ~= 0 then
+                    if isSurrendering then
+                        isSurrendering = false
+                        QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
+                    end
                 else
+                    if not isSurrendering then
+                        isSurrendering = true
+                        QBCore.Functions.Notify('Bạn đang giơ tay đầu hàng! Đứng yên để cảnh sát tiếp cận...', 'primary')
+                    end
+
                     local pCoords = GetEntityCoords(playerPed)
                     local caught = false
                     for vehNetID, vehicleData in pairs(spawnedVehicles) do
@@ -2330,6 +2346,10 @@ Citizen.CreateThread(function()
                     end
                 end
             else
+                if isSurrendering then
+                    isSurrendering = false
+                    QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
+                end
 
                 wantedTimer = 0
                 maintainPoliceUnits(wantedLevel) -- Checks if we need to spawn more units, or remove excess units.
