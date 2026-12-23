@@ -132,8 +132,8 @@ Config.controlWaitCount = 2
 --------------------------
 
 -- WANTED LEVEL UNIT COUNTS --
-Config.maxUnitsPerLevel = {2, 4, 6, 8, 10} -- Maximum ground units for each wanted level
-Config.maxHeliUnitsPerLevel = {0, 1, 1, 2, 2} -- Maximum heli units for each wanted level
+Config.maxUnitsPerLevel = {3, 6, 9, 12, 15} -- Maximum ground units for each wanted level
+Config.maxHeliUnitsPerLevel = {0, 1, 3, 3, 4} -- Maximum heli units for each wanted level
 Config.maxAirUnitsPerLevel = {0, 0, 0, 0, 1} -- Maximum plane units for each wanted level
 
 -- This controls whether ground units will spawn if the player is in a helicopter, already spawned units aren't removed.
