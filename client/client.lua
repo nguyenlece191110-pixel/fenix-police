@@ -2217,8 +2217,64 @@ end)
 -- Helper to check if player is playing a hands-up animation
 local function isPlayerHandsUp(ped)
     return IsEntityPlayingAnim(ped, 'missminuteman_1ig_2', 'handsup_base', 3)
+        or IsEntityPlayingAnim(ped, 'missminuteman_1ig_2', 'handsup_enter', 3)
         or IsEntityPlayingAnim(ped, 'random@mugging3', 'handsup_standing_base', 3)
         or IsEntityPlayingAnim(ped, 'random@arrests@busted', 'idle_a', 3)
+end
+
+-- Helper to force all spawned PD officers (ground, heli, roadblock) to stop shooting / resume combat
+local function setAllOfficersSurrenderState(surrender, playerPed)
+    SetPoliceIgnorePlayer(PlayerId(), surrender)
+
+    for _, vehicleData in pairs(spawnedVehicles) do
+        for pedNetID, officer in pairs(vehicleData.officers) do
+            if DoesEntityExist(officer) and not IsPedDeadOrDying(officer, true) then
+                SetBlockingOfNonTemporaryEvents(officer, surrender)
+                SetPedCombatAttributes(officer, 5, not surrender)
+                if surrender then
+                    ClearPedTasks(officer)
+                    if not IsPedInAnyVehicle(officer, false) then
+                        TaskGoToEntity(officer, playerPed, -1, 2.0, 1.5, 1073741824, 0)
+                    else
+                        TaskLeaveVehicle(officer, GetVehiclePedIsIn(officer, false), 256)
+                    end
+                    vehicleData.officerTasks[pedNetID] = 'SurrenderApproach'
+                else
+                    vehicleData.officerTasks[pedNetID] = 'None'
+                end
+            end
+        end
+    end
+
+    for _, vehicleData in pairs(spawnedHeliUnits) do
+        for pedNetID, officer in pairs(vehicleData.officers) do
+            if DoesEntityExist(officer) and not IsPedDeadOrDying(officer, true) then
+                SetBlockingOfNonTemporaryEvents(officer, surrender)
+                SetPedCombatAttributes(officer, 5, not surrender)
+                if surrender then
+                    ClearPedTasks(officer)
+                    vehicleData.officerTasks[pedNetID] = 'SurrenderHold'
+                else
+                    vehicleData.officerTasks[pedNetID] = 'None'
+                end
+            end
+        end
+    end
+
+    for _, rb in ipairs(spawnedRoadblocks) do
+        for _, off in ipairs(rb.officers or {}) do
+            if DoesEntityExist(off) and not IsPedDeadOrDying(off, true) then
+                SetBlockingOfNonTemporaryEvents(off, surrender)
+                SetPedCombatAttributes(off, 5, not surrender)
+                if surrender then
+                    ClearPedTasks(off)
+                    TaskGoToEntity(off, playerPed, -1, 2.0, 1.5, 1073741824, 0)
+                else
+                    TaskCombatPed(off, playerPed, 0, 16)
+                end
+            end
+        end
+    end
 end
 
 -- Fallback key (X) to raise/lower hands if no other hands-up script is handling it
@@ -2226,26 +2282,23 @@ if Config.EnableSurrender then
     CreateThread(function()
         local selfHandsUp = false
         while true do
-            if GetPlayerWantedLevel(PlayerId()) > 0 and not IsPedInAnyVehicle(PlayerPedId(), false) then
+            local playerPed = PlayerPedId()
+            if GetPlayerWantedLevel(PlayerId()) > 0 and not IsPedInAnyVehicle(playerPed, false) then
                 if IsControlJustPressed(0, Config.SurrenderKey or 73) then
-                    local playerPed = PlayerPedId()
                     Wait(100) -- Let external hands-up scripts (e.g. qb-smallresources) run first if present
                     if selfHandsUp then
                         selfHandsUp = false
                         ClearPedTasks(playerPed)
-                    elseif not isPlayerHandsUp(playerPed) then
-                        local _, curWeapon = GetCurrentPedWeapon(playerPed, true)
-                        if curWeapon == `WEAPON_UNARMED` or curWeapon == 0 then
-                            RequestAnimDict('missminuteman_1ig_2')
-                            local t = 0
-                            while not HasAnimDictLoaded('missminuteman_1ig_2') and t < 50 do
-                                Wait(20)
-                                t = t + 1
-                            end
-                            if HasAnimDictLoaded('missminuteman_1ig_2') then
-                                TaskPlayAnim(playerPed, 'missminuteman_1ig_2', 'handsup_base', 8.0, -8.0, -1, 49, 0, false, false, false)
-                                selfHandsUp = true
-                            end
+                    elseif not isPlayerHandsUp(playerPed) and not IsPedArmed(playerPed, 4) then
+                        RequestAnimDict('missminuteman_1ig_2')
+                        local t = 0
+                        while not HasAnimDictLoaded('missminuteman_1ig_2') and t < 50 do
+                            Wait(20)
+                            t = t + 1
+                        end
+                        if HasAnimDictLoaded('missminuteman_1ig_2') then
+                            TaskPlayAnim(playerPed, 'missminuteman_1ig_2', 'handsup_base', 8.0, -8.0, -1, 49, 0, false, false, false)
+                            selfHandsUp = true
                         end
                     end
                 end
@@ -2299,7 +2352,10 @@ Citizen.CreateThread(function()
             end
 
             if QBCore.Functions.GetPlayerData().metadata['isdead'] or QBCore.Functions.GetPlayerData().metadata['inlaststand'] then
-                isSurrendering = false
+                if isSurrendering then
+                    isSurrendering = false
+                    setAllOfficersSurrenderState(false, playerPed)
+                end
 
                 if Config.ArrestOnDowned and not arrestProcessed then
                     local pCoords = GetEntityCoords(playerPed)
@@ -2334,16 +2390,20 @@ Citizen.CreateThread(function()
                 
                 
             elseif Config.EnableSurrender and not IsPedInAnyVehicle(playerPed, false) and isPlayerHandsUp(playerPed) then
-                local _, curWeapon = GetCurrentPedWeapon(playerPed, true)
-                if curWeapon ~= `WEAPON_UNARMED` and curWeapon ~= 0 then
+                if IsPedArmed(playerPed, 4) then
                     if isSurrendering then
                         isSurrendering = false
+                        setAllOfficersSurrenderState(false, playerPed)
                         QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
                     end
                 else
                     if not isSurrendering then
                         isSurrendering = true
+                        setAllOfficersSurrenderState(true, playerPed)
                         QBCore.Functions.Notify('Bạn đang giơ tay đầu hàng! Đứng yên để cảnh sát tiếp cận...', 'primary')
+                    else
+                        -- Keep native cop AI ignoring player while surrendering
+                        SetPoliceIgnorePlayer(PlayerId(), true)
                     end
 
                     local pCoords = GetEntityCoords(playerPed)
@@ -2355,7 +2415,7 @@ Citizen.CreateThread(function()
                                 if dist <= 3.0 then
                                     caught = true
                                     break
-                                elseif vehicleData.officerTasks[pedNetID] ~= 'SurrenderApproach' then
+                                elseif not IsPedInAnyVehicle(officer, false) and vehicleData.officerTasks[pedNetID] ~= 'SurrenderApproach' then
                                     ClearPedTasks(officer)
                                     TaskGoToEntity(officer, playerPed, -1, 2.0, 1.5, 1073741824, 0)
                                     vehicleData.officerTasks[pedNetID] = 'SurrenderApproach'
@@ -2365,9 +2425,24 @@ Citizen.CreateThread(function()
                         if caught then break end
                     end
 
+                    if not caught then
+                        for _, rb in ipairs(spawnedRoadblocks) do
+                            for _, off in ipairs(rb.officers or {}) do
+                                if DoesEntityExist(off) and not IsPedDeadOrDying(off, true) then
+                                    if #(pCoords - GetEntityCoords(off)) <= 3.0 then
+                                        caught = true
+                                        break
+                                    end
+                                end
+                            end
+                            if caught then break end
+                        end
+                    end
+
                     if caught then
                         isSurrendering = false
                         arrestProcessed = true
+                        setAllOfficersSurrenderState(false, playerPed)
                         ClearPedTasks(playerPed)
                         ClearPlayerWantedLevel(PlayerId())
                         TriggerServerEvent('fenix-police:server:surrenderArrest')
@@ -2376,6 +2451,7 @@ Citizen.CreateThread(function()
             else
                 if isSurrendering then
                     isSurrendering = false
+                    setAllOfficersSurrenderState(false, playerPed)
                     QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
                 end
 
@@ -2409,6 +2485,9 @@ Citizen.CreateThread(function()
                 QBCore.Functions.Notify('Cảnh sát đã phát lệnh truy nã BOLO biển số xe: ' .. lastVehiclePlate, 'error')
             end
 
+            if isSurrendering then
+                setAllOfficersSurrenderState(false, playerPed)
+            end
             lastWantedLevel = 0
             lastVehiclePlate = nil
             copsKilledDuringChase = 0
