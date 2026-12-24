@@ -1097,29 +1097,19 @@ end
 -- Function to handle police foot chase and vehicle retrieval
 local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
     local playerCoords = GetEntityCoords(playerPed)
-    local vehicle = NetToVeh(vehNetID) 
-        
-    -- I've found that one call isn't enough, and it can take multiple NetToVeh calls before it is not nil or == 0 regardless of the time that has passed since spawn. 
-    local waitCount = 0
-    while (not vehicle or vehicle == 0) and waitCount < Config.controlWaitCount do
+    local vehicle = vehicleData.vehicle
+    if not DoesEntityExist(vehicle) or vehicle == 0 then
         vehicle = NetToVeh(vehNetID)
-        Wait(Config.netWaitTime)
-        waitCount = waitCount + 1
-    end
-
-    if (not vehicle or vehicle == 0) then
-        if Config.isDebug then print('HandleChase vehicle ID ' .. vehNetID .. ' NetToVeh still nil or 0, gave up ') end
+        vehicleData.vehicle = vehicle
     end
 
     for pedNetID, officerData in pairs(vehicleData.officers) do
-        local officer = NetToPed(pedNetID) 
-
-        -- I've found that one call isn't enough, and it can take multiple NetToPed calls before it is not nil or == 0 regardless of the time that has passed since spawn. 
-        local waitCount = 0
-        while (not officer or officer == 0) and waitCount < Config.controlWaitCount do
+        local officer = officerData
+        if not DoesEntityExist(officer) or officer == 0 then
             officer = NetToPed(pedNetID)
-            Wait(Config.netWaitTime)
-            waitCount = waitCount + 1
+            if DoesEntityExist(officer) and officer ~= 0 then
+                vehicleData.officers[pedNetID] = officer
+            end
         end
 
         if not DoesEntityExist(officer) or officer == 0 then
@@ -1163,7 +1153,7 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                         end    
                     end
                 else
-                    local nearbyVehicle = QBCore.Functions.GetClosestVehicle(vector3(officerCoords.x, officerCoords.y, officerCoords.z), 100, false)
+                    local nearbyVehicle = (DoesEntityExist(vehicle) and IsVehicleDriveable(vehicle, false) and #(officerCoords - GetEntityCoords(vehicle)) <= 100.0) and vehicle or QBCore.Functions.GetClosestVehicle(vector3(officerCoords.x, officerCoords.y, officerCoords.z), 100, false)
                     if nearbyVehicle and nearbyVehicle ~= 0 then
                         local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                         if taskStatus ~= 'EnterVehicle' then  
@@ -2215,7 +2205,7 @@ CreateThread(function()
                 local rb = spawnedRoadblocks[i]
                 if rb.stinger and DoesEntityExist(rb.stinger) and playerVeh ~= 0 then
                     local sCoords = GetEntityCoords(rb.stinger)
-                    if #(pCoords - sCoords) < 3.5 then
+                    if #(pCoords - sCoords) < 4.2 then
                         for wheel = 0, 5 do
                             SetVehicleTyreBurst(playerVeh, wheel, true, 1000.0)
                         end
@@ -2233,7 +2223,7 @@ CreateThread(function()
                     table.remove(spawnedRoadblocks, i)
                 end
             end
-            Wait(50)
+            Wait(100)
         else
             Wait(500)
         end
@@ -2986,46 +2976,50 @@ end
 -- Since the purpose of these peds is only to allow vehicles to actually spot a wanted player there is no reason other clients need to know they exist. 
 CreateThread(function ()
     local cleanupCameras = false
+    local copCamHash = GetHashKey('s_m_y_cop_01')
     while true do
         if GetPlayerWantedLevel(PlayerId()) >= 1 then 
 
             cleanupCameras = true
             local playerCoords = GetEntityCoords(PlayerPedId())
-            local detectRadius = Config.cameramanDetectRadius or 150.0
+            local detectRadius = Config.cameramanDetectRadius or 250.0
             local allVehicles = QBCore.Functions.GetVehicles()
 
-            -- Loop through nearby emergency vehicles and police helicopters within detectRadius
-            for _, vehicle in pairs(allVehicles) do 
-
+            -- Pick only the closest nearby emergency vehicle / police heli to avoid spawning dozens of cameramen
+            local closestVeh, closestDist, closestPos, closestDriver = nil, detectRadius, nil, nil
+            for _, vehicle in pairs(allVehicles) do
                 local vehModel = GetEntityModel(vehicle)
                 local isPoliceHeli = (vehModel == `polmav` or vehModel == `buzzard2` or vehModel == `hunter`)
-                if (GetVehicleClass(vehicle) == 18 or isPoliceHeli) and IsVehicleDriveable(vehicle, false) then 
+                if (GetVehicleClass(vehicle) == 18 or isPoliceHeli) and IsVehicleDriveable(vehicle, false) then
                     local carPos = GetEntityCoords(vehicle)
-                    if #(playerCoords - carPos) <= detectRadius then
-                        CreateThread(function () 
-                            local theDriver = GetPedInVehicleSeat(vehicle, -1)
-                            if theDriver and theDriver ~= 0 and not IsPedAPlayer(theDriver) then
-                                local carheading = GetEntityHeading(theDriver)
-                                local pedHash = GetHashKey('s_m_y_cop_01')
-                                if loadModel(pedHash) then
-                                    local cameraman = CreatePed(6, pedHash, carPos.x, carPos.y, carPos.z+10, carheading, false, false)
-                                    if DoesEntityExist(cameraman) then
-                                        SetPedAiBlipHasCone(cameraman, false)  
-                                        SetPedAsCop(cameraman, true)  
-                                        SetEntityInvincible(cameraman, true)
-                                        SetEntityVisible(cameraman, false, 0)
-                                        SetEntityCompletelyDisableCollision(cameraman, true, false)
-                                        
-                                        Wait(250) -- Wait for 1/4 second to allow the cameraman to observe players and allow the game to handle wanted logic
-                                        DeletePed(cameraman) -- Remove the cameraman when done. 
-                                    end
-                                end
-                            end
-                        end)
+                    local dist = #(playerCoords - carPos)
+                    if dist < closestDist then
+                        local theDriver = GetPedInVehicleSeat(vehicle, -1)
+                        if theDriver and theDriver ~= 0 and not IsPedAPlayer(theDriver) then
+                            closestVeh = vehicle
+                            closestDist = dist
+                            closestPos = carPos
+                            closestDriver = theDriver
+                        end
                     end
                 end
             end
-            Wait(200) -- Wait 1/5th second when wanted
+
+            if closestVeh and loadModel(copCamHash) then
+                local carheading = GetEntityHeading(closestDriver)
+                local cameraman = CreatePed(6, copCamHash, closestPos.x, closestPos.y, closestPos.z + 10.0, carheading, false, false)
+                if DoesEntityExist(cameraman) then
+                    SetPedAiBlipHasCone(cameraman, false)
+                    SetPedAsCop(cameraman, true)
+                    SetEntityInvincible(cameraman, true)
+                    SetEntityVisible(cameraman, false, 0)
+                    SetEntityCompletelyDisableCollision(cameraman, true, false)
+
+                    Wait(250)
+                    DeletePed(cameraman)
+                end
+            end
+            Wait(500)
         else
 
             -- Only loop through all peds once and delete cameramen. 
