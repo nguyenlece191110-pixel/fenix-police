@@ -2566,6 +2566,13 @@ RegisterNetEvent('fenix-police:client:sendToJailSeconds', function(seconds)
 
     CreateThread(function()
         local playerPed = PlayerPedId()
+        -- Clean up all lingering pursuit units & ignore player while in prison
+        handleEndWantedDelete()
+        cleanupAllRoadblocks()
+        cleanupAllBoats()
+        cleanupAllK9()
+        SetPoliceIgnorePlayer(PlayerId(), true)
+
         DoScreenFadeOut(500)
         Wait(600)
         SetEntityCoords(playerPed, prison.x, prison.y, prison.z, false, false, false, true)
@@ -2577,6 +2584,10 @@ RegisterNetEvent('fenix-police:client:sendToJailSeconds', function(seconds)
             Wait(0)
             playerPed = PlayerPedId()
             local remaining = math.ceil((endTime - GetGameTimer()) / 1000)
+
+            SetPoliceIgnorePlayer(PlayerId(), true)
+            DisableControlAction(0, 24, true) -- Attack
+            DisableControlAction(0, 25, true) -- Aim
 
             -- Keep player inside prison yard
             if #(GetEntityCoords(playerPed) - vector3(prison.x, prison.y, prison.z)) > 65.0 then
@@ -2593,6 +2604,7 @@ RegisterNetEvent('fenix-police:client:sendToJailSeconds', function(seconds)
             EndTextCommandDisplayText(0.5, 0.88)
         end
 
+        SetPoliceIgnorePlayer(PlayerId(), false)
         DoScreenFadeOut(500)
         Wait(600)
         SetEntityCoords(PlayerPedId(), release.x, release.y, release.z, false, false, false, true)
