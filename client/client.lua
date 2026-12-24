@@ -45,18 +45,28 @@
 -- ****BEGIN CODE**** --
 
 -- Framework compatibility (QBCore + Qbox + ox_lib)
-local isQbox = (GetResourceState('qbx_core') == 'started')
-local hasOxLib = (GetResourceState('ox_lib') == 'started')
 QBCore = nil
-if GetResourceState('qb-core') == 'started' then
-    QBCore = exports['qb-core']:GetCoreObject()
+
+local function getQBCore()
+    if not QBCore and GetResourceState('qb-core') == 'started' then
+        local ok, obj = pcall(function() return exports['qb-core']:GetCoreObject() end)
+        if ok and obj then QBCore = obj end
+    end
+    return QBCore
+end
+
+local function isQboxRunning()
+    return GetResourceState('qbx_core') == 'started'
 end
 
 local function getPlayerDataSafe()
-    if isQbox and exports.qbx_core and exports.qbx_core.GetPlayerData then
-        return exports.qbx_core:GetPlayerData()
-    elseif QBCore and QBCore.Functions and QBCore.Functions.GetPlayerData then
-        return QBCore.Functions.GetPlayerData()
+    if isQboxRunning() and exports.qbx_core and exports.qbx_core.GetPlayerData then
+        local ok, pd = pcall(function() return exports.qbx_core:GetPlayerData() end)
+        if ok and pd then return pd end
+    end
+    local qb = getQBCore()
+    if qb and qb.Functions and qb.Functions.GetPlayerData then
+        return qb.Functions.GetPlayerData()
     end
     return nil
 end
@@ -73,7 +83,7 @@ local function isPlayerDeadOrDowned()
 end
 
 local function notifyPlayer(msg, nType, duration)
-    if hasOxLib or GetResourceState('ox_lib') == 'started' then
+    if GetResourceState('ox_lib') == 'started' then
         local oxType = nType
         if oxType == 'primary' then oxType = 'inform' end
         TriggerEvent('ox_lib:notify', {
@@ -81,8 +91,11 @@ local function notifyPlayer(msg, nType, duration)
             type = oxType or 'inform',
             duration = duration or 5000
         })
-    elseif QBCore and QBCore.Functions and QBCore.Functions.Notify then
-        notifyPlayer(msg, nType, duration)
+    else
+        local qb = getQBCore()
+        if qb and qb.Functions and qb.Functions.Notify then
+            qb.Functions.Notify(msg, nType, duration)
+        end
     end
 end
 
@@ -2240,6 +2253,18 @@ RegisterNetEvent('fenix-police:updateCopsOnline', function(polCount)
     end
 end)
 
+-- Immediately initialize dispatch & request cops count once player is active
+CreateThread(function()
+    while not NetworkIsPlayerActive(PlayerId()) do
+        Wait(500)
+    end
+    if disableAIPolice == nil then
+        disableAIPolice = false
+        UpdateDispatchServices()
+    end
+    TriggerServerEvent('fenix-police:server:requestCopsOnline')
+end)
+
 -- checks if a player is one of the police jobs configured and returns true if they are.
 function isPlayerPoliceOfficer()
     local playerData = getPlayerDataSafe()
@@ -2899,6 +2924,9 @@ Citizen.CreateThread(function()
     while true do
 
         Citizen.Wait(Config.scriptFrequency)
+        if disableAIPolice ~= true and GetMaxWantedLevel() == 0 then
+            SetMaxWantedLevel(5)
+        end
         local playerPed = PlayerPedId()
         local wantedLevel = GetPlayerWantedLevel(PlayerId())
 

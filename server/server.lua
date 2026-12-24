@@ -1,32 +1,54 @@
 -- FRAMEWORK & INVENTORY COMPATIBILITY (QBCore + Qbox + ox_inventory + ox_lib) --
-local isQbox = (GetResourceState('qbx_core') == 'started')
-local hasOxInventory = (GetResourceState('ox_inventory') == 'started')
-local hasOxLib = (GetResourceState('ox_lib') == 'started')
 QBCore = nil
-if GetResourceState('qb-core') == 'started' then
-    QBCore = exports['qb-core']:GetCoreObject()
+
+local function getQBCore()
+    if not QBCore and GetResourceState('qb-core') == 'started' then
+        local ok, obj = pcall(function() return exports['qb-core']:GetCoreObject() end)
+        if ok and obj then QBCore = obj end
+    end
+    return QBCore
 end
 
-local function getPlayersList()
-    if isQbox and exports.qbx_core and exports.qbx_core.GetQBPlayers then
-        return exports.qbx_core:GetQBPlayers()
-    elseif QBCore and QBCore.Functions and QBCore.Functions.GetQBPlayers then
-        return QBCore.Functions.GetQBPlayers()
-    end
-    return {}
+local function isQboxRunning()
+    return GetResourceState('qbx_core') == 'started'
 end
 
 local function getPlayerObj(src)
-    if isQbox and exports.qbx_core and exports.qbx_core.GetPlayer then
-        return exports.qbx_core:GetPlayer(src)
-    elseif QBCore and QBCore.Functions and QBCore.Functions.GetPlayer then
-        return QBCore.Functions.GetPlayer(src)
+    if isQboxRunning() and exports.qbx_core and exports.qbx_core.GetPlayer then
+        local ok, p = pcall(function() return exports.qbx_core:GetPlayer(src) end)
+        if ok and p then return p end
+    end
+    local qb = getQBCore()
+    if qb and qb.Functions and qb.Functions.GetPlayer then
+        return qb.Functions.GetPlayer(src)
     end
     return nil
 end
 
+local function getPlayersList()
+    if isQboxRunning() then
+        local ok, players = pcall(function()
+            if exports.qbx_core and exports.qbx_core.GetQBPlayers then
+                return exports.qbx_core:GetQBPlayers()
+            end
+            return nil
+        end)
+        if ok and players then return players end
+    end
+    local qb = getQBCore()
+    if qb and qb.Functions and qb.Functions.GetQBPlayers then
+        return qb.Functions.GetQBPlayers()
+    end
+    local list = {}
+    for _, id in ipairs(GetPlayers()) do
+        local p = getPlayerObj(tonumber(id))
+        if p then table.insert(list, p) end
+    end
+    return list
+end
+
 local function notifyPlayer(src, msg, nType, duration)
-    if hasOxLib or GetResourceState('ox_lib') == 'started' then
+    if GetResourceState('ox_lib') == 'started' then
         local oxType = nType
         if oxType == 'primary' then oxType = 'inform' end
         TriggerClientEvent('ox_lib:notify', src, {
@@ -39,35 +61,40 @@ local function notifyPlayer(src, msg, nType, duration)
     end
 end
 
--- POLICE JOB CHECKING LOGIC --
-CreateThread(function()
-    while true do
-        local polCount = 0
-        local players = getPlayersList()
-        for _, Player in pairs(players) do
-            if Player and Player.PlayerData and Player.PlayerData.job then
-                for _, job in ipairs(Config.PoliceJobsToCheck) do
-                    if Player.PlayerData.job.name == job.jobName or (Player.PlayerData.job.type == 'leo' and job.jobName == 'police') then
-                        if job.onDutyOnly then
-                            if Player.PlayerData.job.onduty then
-                                polCount = polCount + 1
-                            end
-                        else
+local function countPoliceOnline()
+    local polCount = 0
+    local players = getPlayersList()
+    for _, Player in pairs(players) do
+        if Player and Player.PlayerData and Player.PlayerData.job then
+            for _, job in ipairs(Config.PoliceJobsToCheck) do
+                if Player.PlayerData.job.name == job.jobName or (Player.PlayerData.job.type == 'leo' and job.jobName == 'police') then
+                    if job.onDutyOnly then
+                        if Player.PlayerData.job.onduty then
                             polCount = polCount + 1
                         end
-                        break
+                    else
+                        polCount = polCount + 1
                     end
+                    break
                 end
             end
         end
+    end
+    return polCount
+end
 
-        Wait(5000) -- Ensure clients are loaded first
+RegisterNetEvent('fenix-police:server:requestCopsOnline', function()
+    local src = source
+    TriggerClientEvent('fenix-police:updateCopsOnline', src, countPoliceOnline())
+end)
 
-        -- -1 source tells ALL clients connected to update their cops online count and do logic pertaining to it.
+-- POLICE JOB CHECKING LOGIC --
+CreateThread(function()
+    Wait(5000) -- Ensure resources & clients are loaded first
+    while true do
+        local polCount = countPoliceOnline()
         TriggerClientEvent('fenix-police:updateCopsOnline', -1, polCount)
-
-        -- Check every minute if new police online
-        Wait(55000)
+        Wait(60000)
     end
 end)
 
@@ -463,7 +490,7 @@ local function confiscateDirtyItems(src, Player)
 
     local confiscatedCount = 0
 
-    if hasOxInventory or GetResourceState('ox_inventory') == 'started' then
+    if GetResourceState('ox_inventory') == 'started' then
         for _, itemName in ipairs(Config.DirtyItems) do
             local count = exports.ox_inventory:GetItemCount(src, itemName)
             if count and count > 0 then
