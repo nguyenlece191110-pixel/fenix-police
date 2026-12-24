@@ -1,21 +1,61 @@
--- POLICE JOB CHECKING LOGIC --
-QBCore = exports['qb-core']:GetCoreObject()
+-- FRAMEWORK & INVENTORY COMPATIBILITY (QBCore + Qbox + ox_inventory + ox_lib) --
+local isQbox = (GetResourceState('qbx_core') == 'started')
+local hasOxInventory = (GetResourceState('ox_inventory') == 'started')
+local hasOxLib = (GetResourceState('ox_lib') == 'started')
+QBCore = nil
+if GetResourceState('qb-core') == 'started' then
+    QBCore = exports['qb-core']:GetCoreObject()
+end
 
+local function getPlayersList()
+    if isQbox and exports.qbx_core and exports.qbx_core.GetQBPlayers then
+        return exports.qbx_core:GetQBPlayers()
+    elseif QBCore and QBCore.Functions and QBCore.Functions.GetQBPlayers then
+        return QBCore.Functions.GetQBPlayers()
+    end
+    return {}
+end
+
+local function getPlayerObj(src)
+    if isQbox and exports.qbx_core and exports.qbx_core.GetPlayer then
+        return exports.qbx_core:GetPlayer(src)
+    elseif QBCore and QBCore.Functions and QBCore.Functions.GetPlayer then
+        return QBCore.Functions.GetPlayer(src)
+    end
+    return nil
+end
+
+local function notifyPlayer(src, msg, nType, duration)
+    if hasOxLib or GetResourceState('ox_lib') == 'started' then
+        local oxType = nType
+        if oxType == 'primary' then oxType = 'inform' end
+        TriggerClientEvent('ox_lib:notify', src, {
+            description = msg,
+            type = oxType or 'inform',
+            duration = duration or 5000
+        })
+    else
+        TriggerClientEvent('QBCore:Notify', src, msg, nType or 'primary', duration)
+    end
+end
+
+-- POLICE JOB CHECKING LOGIC --
 CreateThread(function()
     while true do
         local polCount = 0
-        local players = QBCore.Functions.GetQBPlayers()
+        local players = getPlayersList()
         for _, Player in pairs(players) do
-            for _, job in ipairs(Config.PoliceJobsToCheck) do
-                if Player.PlayerData.job.name == job.jobName then
-
-                    -- Check if configured to only count on-duty players?
-                    if job.onDutyOnly then
-                        if Player.PlayerData.job.onduty then
+            if Player and Player.PlayerData and Player.PlayerData.job then
+                for _, job in ipairs(Config.PoliceJobsToCheck) do
+                    if Player.PlayerData.job.name == job.jobName or (Player.PlayerData.job.type == 'leo' and job.jobName == 'police') then
+                        if job.onDutyOnly then
+                            if Player.PlayerData.job.onduty then
+                                polCount = polCount + 1
+                            end
+                        else
                             polCount = polCount + 1
                         end
-                    else
-                        polCount = polCount + 1
+                        break
                     end
                 end
             end
@@ -417,25 +457,37 @@ AddEventHandler('fenix:server:trigger', function(pdata, alertData)
     end  
 end)
 
--- Helper: Confiscate dirty/illegal items while keeping all clean items
+-- Helper: Confiscate dirty/illegal items while keeping all clean items (supports ox_inventory & qb-inventory)
 local function confiscateDirtyItems(src, Player)
     if not Config.ConfiscateDirtyItems or not Config.DirtyItems or not Player then return 0 end
 
-    local dirtyLookup = {}
-    for _, itemName in ipairs(Config.DirtyItems) do
-        dirtyLookup[itemName] = true
-    end
-
     local confiscatedCount = 0
-    local items = Player.PlayerData.items
-    if items then
-        for slot, item in pairs(items) do
-            if item and item.name and dirtyLookup[item.name] and (item.amount or 0) > 0 then
-                local removed = Player.Functions.RemoveItem(item.name, item.amount, slot)
-                if removed then
-                    confiscatedCount = confiscatedCount + item.amount
-                    if QBCore.Shared and QBCore.Shared.Items and QBCore.Shared.Items[item.name] then
-                        TriggerClientEvent('inventory:client:ItemBox', src, QBCore.Shared.Items[item.name], 'remove', item.amount)
+
+    if hasOxInventory or GetResourceState('ox_inventory') == 'started' then
+        for _, itemName in ipairs(Config.DirtyItems) do
+            local count = exports.ox_inventory:GetItemCount(src, itemName)
+            if count and count > 0 then
+                if exports.ox_inventory:RemoveItem(src, itemName, count) then
+                    confiscatedCount = confiscatedCount + count
+                end
+            end
+        end
+    else
+        local dirtyLookup = {}
+        for _, itemName in ipairs(Config.DirtyItems) do
+            dirtyLookup[itemName] = true
+        end
+
+        local items = Player.PlayerData.items
+        if items then
+            for slot, item in pairs(items) do
+                if item and item.name and dirtyLookup[item.name] and (item.amount or 0) > 0 then
+                    local removed = Player.Functions.RemoveItem(item.name, item.amount, slot)
+                    if removed then
+                        confiscatedCount = confiscatedCount + item.amount
+                        if QBCore and QBCore.Shared and QBCore.Shared.Items and QBCore.Shared.Items[item.name] then
+                            TriggerClientEvent('inventory:client:ItemBox', src, QBCore.Shared.Items[item.name], 'remove', item.amount)
+                        end
                     end
                 end
             end
@@ -443,7 +495,7 @@ local function confiscateDirtyItems(src, Player)
     end
 
     if confiscatedCount > 0 then
-        TriggerClientEvent('QBCore:Notify', src, 'Cảnh sát đã tịch thu ' .. confiscatedCount .. ' món đồ bẩn (đồ sạch được giữ lại).', 'error')
+        notifyPlayer(src, 'Cảnh sát đã tịch thu ' .. confiscatedCount .. ' món đồ bẩn (đồ sạch được giữ lại).', 'error')
     end
     return confiscatedCount
 end
@@ -463,7 +515,7 @@ RegisterNetEvent('fenix-police:server:arrestDownedPlayer', function()
     local src = source
     if not Config.ArrestOnDowned then return end
 
-    local Player = QBCore.Functions.GetPlayer(src)
+    local Player = getPlayerObj(src)
     if not Player then return end
 
     confiscateDirtyItems(src, Player)
@@ -474,7 +526,7 @@ RegisterNetEvent('fenix-police:server:arrestDownedPlayer', function()
         if not removed then
             Player.Functions.RemoveMoney('cash', fine, 'fenix-police-fine')
         end
-        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã bị bắn gục và xử phạt $' .. fine .. ' vì chống đối truy nã.', 'error')
+        notifyPlayer(src, 'Bạn đã bị bắn gục và xử phạt $' .. fine .. ' vì chống đối truy nã.', 'error')
     end
 
     updateCrimeRecord(Player, 1, 0, fine)
@@ -496,7 +548,7 @@ RegisterNetEvent('fenix-police:server:surrenderArrest', function(wantedLevel)
     local src = source
     if not Config.EnableSurrender then return end
 
-    local Player = QBCore.Functions.GetPlayer(src)
+    local Player = getPlayerObj(src)
     if not Player then return end
 
     local level = tonumber(wantedLevel) or 1
@@ -525,9 +577,9 @@ RegisterNetEvent('fenix-police:server:surrenderArrest', function(wantedLevel)
             Player.Functions.SetMetaData('injail', mins)
             TriggerClientEvent('police:client:SendToJail', src, mins)
         end
-        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã bị còng tay, phạt $' .. fine .. ' và đi tù ' .. jailSeconds .. ' giây (' .. level .. ' sao).', 'error')
+        notifyPlayer(src, 'Bạn đã bị còng tay, phạt $' .. fine .. ' và đi tù ' .. jailSeconds .. ' giây (' .. level .. ' sao).', 'error')
     else
-        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đầu hàng và bị phạt $' .. fine .. '.', 'primary')
+        notifyPlayer(src, 'Bạn đã đầu hàng và bị phạt $' .. fine .. '.', 'primary')
     end
 end)
 
@@ -536,7 +588,7 @@ RegisterNetEvent('fenix-police:server:payBail', function()
     local src = source
     if not Config.EnableBail then return end
 
-    local Player = QBCore.Functions.GetPlayer(src)
+    local Player = getPlayerObj(src)
     if not Player then return end
 
     local bail = Config.BailAmount or 150000
@@ -547,10 +599,10 @@ RegisterNetEvent('fenix-police:server:payBail', function()
 
     if removed then
         updateCrimeRecord(Player, 0, 0, bail)
-        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đóng $' .. bail .. ' tiền bảo lãnh tại ngoại!', 'success')
+        notifyPlayer(src, 'Bạn đã đóng $' .. bail .. ' tiền bảo lãnh tại ngoại!', 'success')
         TriggerClientEvent('fenix-police:client:bailSuccess', src)
     else
-        TriggerClientEvent('QBCore:Notify', src, 'Không đủ $' .. bail .. ' để đóng bảo lãnh!', 'error')
+        notifyPlayer(src, 'Không đủ $' .. bail .. ' để đóng bảo lãnh!', 'error')
     end
 end)
 
@@ -559,7 +611,7 @@ RegisterNetEvent('fenix-police:server:attemptBribe', function()
     local src = source
     if not Config.EnableBribe then return end
 
-    local Player = QBCore.Functions.GetPlayer(src)
+    local Player = getPlayerObj(src)
     if not Player then return end
 
     local cost = Config.BribeCost or 35000
@@ -569,7 +621,7 @@ RegisterNetEvent('fenix-police:server:attemptBribe', function()
     end
 
     if not removed then
-        TriggerClientEvent('QBCore:Notify', src, 'Bạn cần $' .. cost .. ' để hối lộ cảnh sát!', 'error')
+        notifyPlayer(src, 'Bạn cần $' .. cost .. ' để hối lộ cảnh sát!', 'error')
         return
     end
 
@@ -583,20 +635,21 @@ end)
 -- Record successful escape
 RegisterNetEvent('fenix-police:server:recordEscape', function()
     local src = source
-    local Player = QBCore.Functions.GetPlayer(src)
+    local Player = getPlayerObj(src)
     if Player then
         updateCrimeRecord(Player, 0, 1, 0)
     end
 end)
 
--- /crimerecord command
+-- /crimerecord command (works on both Qbox and QBCore)
 if Config.EnableCrimeRecord then
-    QBCore.Commands.Add('crimerecord', 'Xem hồ sơ tiền án cá nhân', {}, false, function(source)
-        local Player = QBCore.Functions.GetPlayer(source)
+    RegisterCommand('crimerecord', function(source)
+        if source == 0 then return end
+        local Player = getPlayerObj(source)
         if not Player then return end
         local rec = Player.PlayerData.metadata['fenix_crimerecord'] or { arrests = 0, escapes = 0, totalFines = 0 }
-        TriggerClientEvent('QBCore:Notify', source,
+        notifyPlayer(source,
             string.format('Tiền án: Bị bắt %d lần | Trốn thoát %d lần | Tổng tiền phạt $%d', rec.arrests or 0, rec.escapes or 0, rec.totalFines or 0),
             'primary', 7000)
-    end)
+    end, false)
 end

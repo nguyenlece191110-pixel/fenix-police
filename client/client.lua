@@ -44,8 +44,62 @@
 
 -- ****BEGIN CODE**** --
 
--- Get the QBCore object so we can do notifications, check for nearest vehicle using their improved call, and handle isDying and isLastStand situations for the player. 
-QBCore = exports['qb-core']:GetCoreObject()
+-- Framework compatibility (QBCore + Qbox + ox_lib)
+local isQbox = (GetResourceState('qbx_core') == 'started')
+local hasOxLib = (GetResourceState('ox_lib') == 'started')
+QBCore = nil
+if GetResourceState('qb-core') == 'started' then
+    QBCore = exports['qb-core']:GetCoreObject()
+end
+
+local function getPlayerDataSafe()
+    if isQbox and exports.qbx_core and exports.qbx_core.GetPlayerData then
+        return exports.qbx_core:GetPlayerData()
+    elseif QBCore and QBCore.Functions and QBCore.Functions.GetPlayerData then
+        return QBCore.Functions.GetPlayerData()
+    end
+    return nil
+end
+
+local function isPlayerDeadOrDowned()
+    if LocalPlayer and LocalPlayer.state and (LocalPlayer.state.isDead or LocalPlayer.state.inLaststand) then
+        return true
+    end
+    local pd = getPlayerDataSafe()
+    if pd and pd.metadata and (pd.metadata['isdead'] or pd.metadata['inlaststand']) then
+        return true
+    end
+    return false
+end
+
+local function notifyPlayer(msg, nType, duration)
+    if hasOxLib or GetResourceState('ox_lib') == 'started' then
+        local oxType = nType
+        if oxType == 'primary' then oxType = 'inform' end
+        TriggerEvent('ox_lib:notify', {
+            description = msg,
+            type = oxType or 'inform',
+            duration = duration or 5000
+        })
+    elseif QBCore and QBCore.Functions and QBCore.Functions.Notify then
+        notifyPlayer(msg, nType, duration)
+    end
+end
+
+local function getClosestVehicleNative(coords, maxRadius)
+    local vehicles = GetGamePool('CVehicle')
+    local closestVeh, closestDist = nil, maxRadius or 100.0
+    for _, veh in ipairs(vehicles) do
+        if DoesEntityExist(veh) then
+            local d = #(coords - GetEntityCoords(veh))
+            if d < closestDist then
+                closestDist = d
+                closestVeh = veh
+            end
+        end
+    end
+    return closestVeh
+end
 
 
 
@@ -1162,7 +1216,7 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                         end    
                     end
                 else
-                    local nearbyVehicle = (DoesEntityExist(vehicle) and IsVehicleDriveable(vehicle, false) and #(officerCoords - GetEntityCoords(vehicle)) <= 100.0) and vehicle or QBCore.Functions.GetClosestVehicle(vector3(officerCoords.x, officerCoords.y, officerCoords.z), 100, false)
+                    local nearbyVehicle = (DoesEntityExist(vehicle) and IsVehicleDriveable(vehicle, false) and #(officerCoords - GetEntityCoords(vehicle)) <= 100.0) and vehicle or getClosestVehicleNative(officerCoords, 100.0)
                     if nearbyVehicle and nearbyVehicle ~= 0 then
                         local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                         if taskStatus ~= 'EnterVehicle' then  
@@ -1261,7 +1315,7 @@ local function handleHeliChaseBehavior(vehicleData, playerPed, vehNetID)
                 end
                 if rappelled then
                     lastHeliRappelTime = now
-                    QBCore.Functions.Notify('Biệt đội SWAT đang đu dây từ trực thăng xuống!', 'error')
+                    notifyPlayer('Biệt đội SWAT đang đu dây từ trực thăng xuống!', 'error')
                 end
             end
         end
@@ -1315,7 +1369,7 @@ local function handleHeliChaseBehavior(vehicleData, playerPed, vehNetID)
                     end
 
                 else
-                    local nearbyVehicle = QBCore.Functions.GetClosestVehicle(vector3(officerCoords.x, officerCoords.y, officerCoords.z), 100, false)
+                    local nearbyVehicle = getClosestVehicleNative(officerCoords, 100.0)
                     if nearbyVehicle then
                         -- If pilots are somehow out of their helicopter alive and player is fleeing steal a car
                         local taskStatus = spawnedHeliUnits[vehNetID].officerTasks[pedNetID]
@@ -1420,7 +1474,7 @@ local function handleAirChaseBehavior(vehicleData, playerPed, vehNetID)
                         end   
                     end
                 else
-                    local nearbyVehicle = QBCore.Functions.GetClosestVehicle(vector3(officerCoords.x, officerCoords.y, officerCoords.z), 100, false)
+                    local nearbyVehicle = getClosestVehicleNative(officerCoords, 100.0)
                     if nearbyVehicle then
                         local taskStatus = spawnedAirUnits[vehNetID].officerTasks[pedNetID]
                         if taskStatus ~= 'EnterVehicle' then
@@ -2016,7 +2070,7 @@ local function UpdateDispatchServices()
 
         if disableAIPolice == true then
 
-            QBCore.Functions.Notify('Fenix Police Response: Disabled')
+            notifyPlayer('Fenix Police Response: Disabled')
             if Config.isDebug then print('Fenix Police Response: Disabled') end
 
 
@@ -2046,7 +2100,7 @@ local function UpdateDispatchServices()
 
         else
 
-            QBCore.Functions.Notify('Fenix Police Response: Enabled')
+            notifyPlayer('Fenix Police Response: Enabled')
             if Config.isDebug then print('Fenix Police Response: Enabled') end
 
             SetAudioFlag('PoliceScannerDisabled', false)
@@ -2098,28 +2152,24 @@ end)
 
 -- checks if a player is one of the police jobs configured and returns true if they are.
 function isPlayerPoliceOfficer()
+    local playerData = getPlayerDataSafe()
+    if not playerData or not playerData.job then
+        return false
+    end
 
-    local playerData = QBCore.Functions.GetPlayerData()
     local isPolice = false
-
-    
     for _, job in ipairs(Config.PoliceJobsToCheck) do
-        if playerData.job.name == job.jobName then
-            -- Check if configured to only count on-duty players?
+        if playerData.job.name == job.jobName or (playerData.job.type == 'leo' and job.jobName == 'police') then
             if Config.PlayerPoliceOnlyOnDuty then
-                if playerData.job.onduty then
-                    isPolice = true
-                else
-                    isPolice = false
-                end
+                isPolice = (playerData.job.onduty == true)
             else
                 isPolice = true
             end
+            break
         end
     end
 
     return isPolice
-
 end
 
 
@@ -2130,13 +2180,13 @@ local function notifyWantedEscalation(newLevel)
     if not Config.EnableDispatchAudio then return end
     PlaySoundFrontend(-1, 'CONFIRM_BEEP', 'HUD_MINI_GAME_SOUNDSET', true)
     if newLevel == 1 then
-        QBCore.Functions.Notify('Bộ đàm PD: Phát hiện đối tượng vi phạm, điều xe tuần tra!', 'primary')
+        notifyPlayer('Bộ đàm PD: Phát hiện đối tượng vi phạm, điều xe tuần tra!', 'primary')
     elseif newLevel == 2 then
-        QBCore.Functions.Notify('Bộ đàm PD: Nghi phạm bỏ trốn, điều trực thăng hỗ trợ!', 'primary')
+        notifyPlayer('Bộ đàm PD: Nghi phạm bỏ trốn, điều trực thăng hỗ trợ!', 'primary')
     elseif newLevel == 3 then
-        QBCore.Functions.Notify('Bộ đàm PD: Kích hoạt chốt chặn & rải đinh!', 'error')
+        notifyPlayer('Bộ đàm PD: Kích hoạt chốt chặn & rải đinh!', 'error')
     elseif newLevel >= 4 then
-        QBCore.Functions.Notify('Bộ đàm PD: Huy động SWAT & FBI truy bắt khẩn cấp!', 'error')
+        notifyPlayer('Bộ đàm PD: Huy động SWAT & FBI truy bắt khẩn cấp!', 'error')
     end
 end
 
@@ -2242,7 +2292,7 @@ CreateThread(function()
                         PlaySoundFromEntity(-1, 'Tyre_Burst', playerVeh, 'DLC_HEIST_HACKING_SNAKE_SOUNDS', false, 0)
                         DeleteEntity(rb.stinger)
                         rb.stinger = nil
-                        QBCore.Functions.Notify('Xe của bạn đã cán phải dải đinh cảnh sát!', 'error')
+                        notifyPlayer('Xe của bạn đã cán phải dải đinh cảnh sát!', 'error')
                     end
                 elseif #(pCoords - rb.coords) > 400.0 then
                     if rb.stinger and DoesEntityExist(rb.stinger) then DeleteEntity(rb.stinger) end
@@ -2484,7 +2534,7 @@ local function handleK9Units(playerPed, wantedLevel)
         SetPedFleeAttributes(dog, 0, false)
         TaskCombatPed(dog, playerPed, 0, 16)
         table.insert(spawnedK9Units, dog)
-        QBCore.Functions.Notify('Cảnh sát đã thả chó nghiệp vụ K9 truy đuổi!', 'error')
+        notifyPlayer('Cảnh sát đã thả chó nghiệp vụ K9 truy đuổi!', 'error')
     end)
 end
 
@@ -2520,7 +2570,7 @@ local function handleAmbientPatrols(playerPed)
             local driver = p.officers[1]
             if driver and DoesEntityExist(driver) and not IsPedDeadOrDying(driver, true) then
                 if #(pCoords - GetEntityCoords(driver)) <= 65.0 and HasEntityClearLosToEntity(driver, playerPed, 17) then
-                    QBCore.Functions.Notify('Xe tuần tra đã phát hiện bạn phạm tội!', 'error')
+                    notifyPlayer('Xe tuần tra đã phát hiện bạn phạm tội!', 'error')
                     SetWantedLevel(1)
                     cleanupAllAmbientPatrols()
                     return
@@ -2583,10 +2633,10 @@ end)
 RegisterNetEvent('fenix-police:client:bribeResult', function(success)
     if success then
         ClearPlayerWantedLevel(PlayerId())
-        QBCore.Functions.Notify('Bạn đã hối lộ cảnh sát thành công! Truy nã đã được xóa.', 'success')
+        notifyPlayer('Bạn đã hối lộ cảnh sát thành công! Truy nã đã được xóa.', 'success')
     else
         SetWantedLevel(2)
-        QBCore.Functions.Notify('Cảnh sát từ chối nhận hối lộ và gọi tăng viện!', 'error')
+        notifyPlayer('Cảnh sát từ chối nhận hối lộ và gọi tăng viện!', 'error')
     end
 end)
 
@@ -2683,9 +2733,9 @@ RegisterNetEvent('fenix-police:client:sendToJailSeconds', function(seconds)
 
         if jailbreakTriggered then
             SetWantedLevel(Config.JailbreakWantedLevel or 4)
-            QBCore.Functions.Notify('Bạn đã vượt ngục thành công! Cảnh sát đang truy nã gắt gao!', 'error')
+            notifyPlayer('Bạn đã vượt ngục thành công! Cảnh sát đang truy nã gắt gao!', 'error')
         else
-            QBCore.Functions.Notify('Bạn đã mãn hạn tù!', 'success')
+            notifyPlayer('Bạn đã mãn hạn tù!', 'success')
         end
     end)
 end)
@@ -2700,11 +2750,11 @@ if Config.EnableSurrender then
                 if not isSurrendering and isPlayerHandsUp(playerPed) and not IsPedArmed(playerPed, 4) then
                     isSurrendering = true
                     setAllOfficersSurrenderState(true, playerPed)
-                    QBCore.Functions.Notify('Bạn đang giơ tay đầu hàng! Cảnh sát đã ngừng bắn...', 'primary')
+                    notifyPlayer('Bạn đang giơ tay đầu hàng! Cảnh sát đã ngừng bắn...', 'primary')
                 elseif isSurrendering and (not isPlayerHandsUp(playerPed) or IsPedArmed(playerPed, 4)) then
                     isSurrendering = false
                     setAllOfficersSurrenderState(false, playerPed)
-                    QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
+                    notifyPlayer('Đã hủy đầu hàng!', 'error')
                 end
 
                 if IsControlJustPressed(0, Config.SurrenderKey or 73) then
@@ -2786,7 +2836,7 @@ Citizen.CreateThread(function()
                 end
             end
 
-            if QBCore.Functions.GetPlayerData().metadata['isdead'] or QBCore.Functions.GetPlayerData().metadata['inlaststand'] then
+            if isPlayerDeadOrDowned() then
                 if isSurrendering then
                     isSurrendering = false
                     setAllOfficersSurrenderState(false, playerPed)
@@ -2829,13 +2879,13 @@ Citizen.CreateThread(function()
                     if isSurrendering then
                         isSurrendering = false
                         setAllOfficersSurrenderState(false, playerPed)
-                        QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
+                        notifyPlayer('Đã hủy đầu hàng!', 'error')
                     end
                 else
                     if not isSurrendering then
                         isSurrendering = true
                         setAllOfficersSurrenderState(true, playerPed)
-                        QBCore.Functions.Notify('Bạn đang giơ tay đầu hàng! Đứng yên để cảnh sát tiếp cận...', 'primary')
+                        notifyPlayer('Bạn đang giơ tay đầu hàng! Đứng yên để cảnh sát tiếp cận...', 'primary')
                     else
                         -- Keep native cop AI ignoring player while surrendering
                         SetPoliceIgnorePlayer(PlayerId(), true)
@@ -2891,7 +2941,7 @@ Citizen.CreateThread(function()
                         if HasAnimDictLoaded('mp_arresting') then
                             TaskPlayAnim(playerPed, 'mp_arresting', 'idle', 8.0, -8.0, 2000, 49, 0, false, false, false)
                         end
-                        QBCore.Functions.Notify('Cảnh sát đã còng tay bạn và đang áp giải vào tù...', 'error')
+                        notifyPlayer('Cảnh sát đã còng tay bạn và đang áp giải vào tù...', 'error')
                         Wait(2000)
                         FreezeEntityPosition(playerPed, false)
 
@@ -2904,7 +2954,7 @@ Citizen.CreateThread(function()
                 if isSurrendering then
                     isSurrendering = false
                     setAllOfficersSurrenderState(false, playerPed)
-                    QBCore.Functions.Notify('Đã hủy đầu hàng!', 'error')
+                    notifyPlayer('Đã hủy đầu hàng!', 'error')
                 end
 
                 wantedTimer = 0
@@ -2967,7 +3017,7 @@ Citizen.CreateThread(function()
                     primaryColor = lastVehicleColors and lastVehicleColors[1] or nil,
                     secondaryColor = lastVehicleColors and lastVehicleColors[2] or nil
                 }
-                QBCore.Functions.Notify('Cảnh sát đã phát lệnh truy nã BOLO biển số xe: ' .. lastVehiclePlate, 'error')
+                notifyPlayer('Cảnh sát đã phát lệnh truy nã BOLO biển số xe: ' .. lastVehiclePlate, 'error')
             end
 
             if isSurrendering then
@@ -2994,17 +3044,17 @@ Citizen.CreateThread(function()
                         local curPCol, curSCol = GetVehicleColours(curVeh)
                         if Config.ClearBoloOnRespray and warrant.primaryColor and (curPCol ~= warrant.primaryColor or curSCol ~= warrant.secondaryColor) then
                             warrantedVehicles[plate] = nil
-                            QBCore.Functions.Notify('Xe của bạn đã đổi màu sơn — lệnh truy nã BOLO đã được xóa!', 'success')
+                            notifyPlayer('Xe của bạn đã đổi màu sơn — lệnh truy nã BOLO đã được xóa!', 'success')
                         elseif GetGameTimer() > warrant.expiresAt then
                             warrantedVehicles[plate] = nil
                         else
                             local pCoords = GetEntityCoords(playerPed)
-                            local allVehs = QBCore.Functions.GetVehicles()
+                            local allVehs = GetGamePool('CVehicle')
                             for _, veh in pairs(allVehs) do
                                 if veh ~= curVeh and GetVehicleClass(veh) == 18 then
                                     local drv = GetPedInVehicleSeat(veh, -1)
                                     if drv and drv ~= 0 and not IsPedAPlayer(drv) and #(pCoords - GetEntityCoords(veh)) <= 45.0 then
-                                        QBCore.Functions.Notify('Cảnh sát đã nhận diện xe bị truy nã BOLO!', 'error')
+                                        notifyPlayer('Cảnh sát đã nhận diện xe bị truy nã BOLO!', 'error')
                                         SetWantedLevel(warrant.wantedLevel)
                                         warrantedVehicles[plate] = nil
                                         break
@@ -3082,7 +3132,7 @@ CreateThread(function ()
             cleanupCameras = true
             local playerCoords = GetEntityCoords(PlayerPedId())
             local detectRadius = Config.cameramanDetectRadius or 250.0
-            local allVehicles = QBCore.Functions.GetVehicles()
+            local allVehicles = GetGamePool('CVehicle')
 
             -- Pick only the closest nearby emergency vehicle / police heli to avoid spawning dozens of cameramen
             local closestVeh, closestDist, closestPos, closestDriver = nil, detectRadius, nil, nil
