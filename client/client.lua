@@ -83,6 +83,10 @@ local spawnedK9Units = {} -- list of dog ped handles
 local lastK9SpawnTime = 0
 local ambientPatrols = {} -- list of { vehicle = veh, officers = {...} }
 local lastAmbientSpawnTime = 0
+local lastHeliRappelTime = 0
+local isInCustomJail = false
+local jailbreakTriggered = false
+local lastBribeAttemptTime = 0
 
 
 
@@ -897,6 +901,11 @@ AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, unitData)
                 ModifyVehicleTopSpeed(vehicle, Config.policeVehicleTopSpeedMultiplier or 15.0)
             end
 
+            local vehModel = GetEntityModel(vehicle)
+            if Config.ArmoredPoliceBulletproofTires and (vehModel == `riot` or vehModel == `fbi` or vehModel == `fbi2`) then
+                SetVehicleTyresCanBurst(vehicle, false)
+            end
+
             spawnedVehicles[vehNetID] = {vehicle = vehicle, officers = {}, officerTasks = {} }
 
             local seatIndex = -1
@@ -1231,10 +1240,31 @@ local function handleHeliChaseBehavior(vehicleData, playerPed, vehNetID)
 
     if (not vehicle or vehicle == 0) then
         if Config.isDebug then print('HandleHeli vehicle ID ' .. vehNetID .. ' NetToVeh still nil or 0, gave up ') end
-    elseif Config.EnableHeliSearchlight and DoesEntityExist(vehicle) then
-        local hour = GetClockHours()
-        local isNight = (hour >= 20 or hour < 6)
-        SetVehicleSearchlight(vehicle, isNight, isNight)
+    elseif DoesEntityExist(vehicle) then
+        if Config.EnableHeliSearchlight then
+            local hour = GetClockHours()
+            local isNight = (hour >= 20 or hour < 6)
+            SetVehicleSearchlight(vehicle, isNight, isNight)
+        end
+
+        -- SWAT rappel from polmav when wanted >= 4 and player is on foot
+        if Config.EnableHeliRappel and GetPlayerWantedLevel(PlayerId()) >= (Config.HeliRappelMinWanted or 4) and not IsPedInAnyVehicle(playerPed, false) then
+            local now = GetGameTimer()
+            if GetEntityModel(vehicle) == `polmav` and #(playerCoords - GetEntityCoords(vehicle)) <= 80.0 and (now - lastHeliRappelTime >= (Config.HeliRappelCooldown or 35000)) then
+                local rappelled = false
+                for seat = 1, 2 do
+                    local passenger = GetPedInVehicleSeat(vehicle, seat)
+                    if passenger and passenger ~= 0 and DoesEntityExist(passenger) and not IsPedDeadOrDying(passenger, true) then
+                        TaskRappelFromHeli(passenger, 10.0)
+                        rappelled = true
+                    end
+                end
+                if rappelled then
+                    lastHeliRappelTime = now
+                    QBCore.Functions.Notify('Biệt đội SWAT đang đu dây từ trực thăng xuống!', 'error')
+                end
+            end
+        end
     end
 
     for pedNetID, officerData in pairs(vehicleData.officers) do
@@ -2546,13 +2576,30 @@ local function handleAmbientPatrols(playerPed)
     end)
 end
 
--- Custom seconds-based jail handler
+RegisterNetEvent('fenix-police:client:bailSuccess', function()
+    isInCustomJail = false
+end)
+
+RegisterNetEvent('fenix-police:client:bribeResult', function(success)
+    if success then
+        ClearPlayerWantedLevel(PlayerId())
+        QBCore.Functions.Notify('Bạn đã hối lộ cảnh sát thành công! Truy nã đã được xóa.', 'success')
+    else
+        SetWantedLevel(2)
+        QBCore.Functions.Notify('Cảnh sát từ chối nhận hối lộ và gọi tăng viện!', 'error')
+    end
+end)
+
+-- Custom seconds-based jail handler (supports Bail & Jailbreak)
 RegisterNetEvent('fenix-police:client:sendToJailSeconds', function(seconds)
     local jailTime = tonumber(seconds) or 30
     if jailTime <= 0 then return end
 
     local prison = Config.PrisonCoords or vector4(1690.5, 2591.3, 45.9, 180.0)
     local release = Config.PrisonReleaseCoords or vector4(1846.4, 2585.9, 45.7, 270.0)
+
+    isInCustomJail = true
+    jailbreakTriggered = false
 
     CreateThread(function()
         local playerPed = PlayerPedId()
@@ -2570,9 +2617,11 @@ RegisterNetEvent('fenix-police:client:sendToJailSeconds', function(seconds)
         DoScreenFadeIn(500)
 
         local endTime = GetGameTimer() + (jailTime * 1000)
-        while GetGameTimer() < endTime do
+        local lastBailPress = 0
+        while isInCustomJail and GetGameTimer() < endTime do
             Wait(0)
             playerPed = PlayerPedId()
+            local pCoords = GetEntityCoords(playerPed)
             local remaining = math.ceil((endTime - GetGameTimer()) / 1000)
 
             SetPoliceIgnorePlayer(PlayerId(), true)
@@ -2580,8 +2629,38 @@ RegisterNetEvent('fenix-police:client:sendToJailSeconds', function(seconds)
             DisableControlAction(0, 25, true) -- Aim
 
             -- Keep player inside prison yard
-            if #(GetEntityCoords(playerPed) - vector3(prison.x, prison.y, prison.z)) > 65.0 then
+            if #(pCoords - vector3(prison.x, prison.y, prison.z)) > 65.0 then
                 SetEntityCoords(playerPed, prison.x, prison.y, prison.z, false, false, false, true)
+            end
+
+            local hudText = 'Thoi gian o tu con lai: ~r~' .. remaining .. ' giay'
+            if Config.EnableBail then
+                hudText = hudText .. ' ~w~| ~g~[E] Bao lanh ($' .. (Config.BailAmount or 150000) .. ')'
+                if IsControlJustPressed(0, 38) and (GetGameTimer() - lastBailPress > 2000) then
+                    lastBailPress = GetGameTimer()
+                    TriggerServerEvent('fenix-police:server:payBail')
+                end
+            end
+
+            -- Check if an ally player is near the prison release gate for a jailbreak
+            if Config.EnableJailbreak then
+                local allyNearGate = false
+                for _, pid in ipairs(GetActivePlayers()) do
+                    if pid ~= PlayerId() then
+                        local allyCoords = GetEntityCoords(GetPlayerPed(pid))
+                        if #(allyCoords - vector3(release.x, release.y, release.z)) <= 20.0 then
+                            allyNearGate = true
+                            break
+                        end
+                    end
+                end
+                if allyNearGate then
+                    hudText = hudText .. ' ~w~| ~y~[G] Vuot nguc (4 sao)'
+                    if IsControlJustPressed(0, 47) then
+                        jailbreakTriggered = true
+                        isInCustomJail = false
+                    end
+                end
             end
 
             SetTextFont(4)
@@ -2590,17 +2669,24 @@ RegisterNetEvent('fenix-police:client:sendToJailSeconds', function(seconds)
             SetTextOutline()
             SetTextCentre(true)
             BeginTextCommandDisplayText('STRING')
-            AddTextComponentSubstringPlayerName('Thoi gian o tu con lai: ~r~' .. remaining .. ' giay')
+            AddTextComponentSubstringPlayerName(hudText)
             EndTextCommandDisplayText(0.5, 0.88)
         end
 
+        isInCustomJail = false
         SetPoliceIgnorePlayer(PlayerId(), false)
         DoScreenFadeOut(500)
         Wait(600)
         SetEntityCoords(PlayerPedId(), release.x, release.y, release.z, false, false, false, true)
         SetEntityHeading(PlayerPedId(), release.w)
         DoScreenFadeIn(500)
-        QBCore.Functions.Notify('Bạn đã mãn hạn tù!', 'success')
+
+        if jailbreakTriggered then
+            SetWantedLevel(Config.JailbreakWantedLevel or 4)
+            QBCore.Functions.Notify('Bạn đã vượt ngục thành công! Cảnh sát đang truy nã gắt gao!', 'error')
+        else
+            QBCore.Functions.Notify('Bạn đã mãn hạn tù!', 'success')
+        end
     end)
 end)
 
@@ -2636,6 +2722,15 @@ if Config.EnableSurrender then
                         if HasAnimDictLoaded('missminuteman_1ig_2') then
                             TaskPlayAnim(playerPed, 'missminuteman_1ig_2', 'handsup_base', 8.0, -8.0, -1, 49, 0, false, false, false)
                             selfHandsUp = true
+                        end
+                    end
+                elseif Config.EnableBribe and IsControlJustPressed(0, Config.BribeKey or 47) then
+                    local wl = GetPlayerWantedLevel(PlayerId())
+                    local now = GetGameTimer()
+                    if wl >= 1 and wl <= (Config.BribeMaxWanted or 2) and copsKilledDuringChase == 0 and not isSurrendering and (now - lastBribeAttemptTime > 5000) then
+                        if isAnyOfficerNearPlayer(GetEntityCoords(playerPed), 10.0) then
+                            lastBribeAttemptTime = now
+                            TriggerServerEvent('fenix-police:server:attemptBribe')
                         end
                     end
                 end
@@ -2860,6 +2955,10 @@ Citizen.CreateThread(function()
 
             end
         else
+            if lastWantedLevel > 0 and not arrestProcessed then
+                TriggerServerEvent('fenix-police:server:recordEscape')
+            end
+
             -- Check if player just escaped at >= WarrantMinWanted to flag BOLO plate
             if Config.EnableVehicleWarrant and lastWantedLevel >= (Config.WarrantMinWanted or 3) and not arrestProcessed and lastVehiclePlate then
                 warrantedVehicles[lastVehiclePlate] = {

@@ -448,6 +448,16 @@ local function confiscateDirtyItems(src, Player)
     return confiscatedCount
 end
 
+-- Helper: Update player's criminal record metadata
+local function updateCrimeRecord(Player, arrestsDelta, escapesDelta, fineDelta)
+    if not Config.EnableCrimeRecord or not Player then return end
+    local rec = Player.PlayerData.metadata['fenix_crimerecord'] or { arrests = 0, escapes = 0, totalFines = 0 }
+    rec.arrests = (rec.arrests or 0) + (arrestsDelta or 0)
+    rec.escapes = (rec.escapes or 0) + (escapesDelta or 0)
+    rec.totalFines = (rec.totalFines or 0) + (fineDelta or 0)
+    Player.Functions.SetMetaData('fenix_crimerecord', rec)
+end
+
 -- Fine / jail downed player caught by AI police
 RegisterNetEvent('fenix-police:server:arrestDownedPlayer', function()
     local src = source
@@ -466,6 +476,8 @@ RegisterNetEvent('fenix-police:server:arrestDownedPlayer', function()
         end
         TriggerClientEvent('QBCore:Notify', src, 'Bạn đã bị bắn gục và xử phạt $' .. fine .. ' vì chống đối truy nã.', 'error')
     end
+
+    updateCrimeRecord(Player, 1, 0, fine)
 
     if Config.SendToJailOnDowned then
         local jailSeconds = Config.ArrestJailTime or 30
@@ -501,6 +513,8 @@ RegisterNetEvent('fenix-police:server:surrenderArrest', function(wantedLevel)
         end
     end
 
+    updateCrimeRecord(Player, 1, 0, fine)
+
     local jailSeconds = (Config.JailTimesByWantedLevel and Config.JailTimesByWantedLevel[level]) or Config.ArrestJailTime or 30
 
     if Config.SendToJailOnSurrender then
@@ -516,3 +530,73 @@ RegisterNetEvent('fenix-police:server:surrenderArrest', function(wantedLevel)
         TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đầu hàng và bị phạt $' .. fine .. '.', 'primary')
     end
 end)
+
+-- Pay bail to leave jail immediately
+RegisterNetEvent('fenix-police:server:payBail', function()
+    local src = source
+    if not Config.EnableBail then return end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+
+    local bail = Config.BailAmount or 150000
+    local removed = Player.Functions.RemoveMoney('bank', bail, 'fenix-police-bail')
+    if not removed then
+        removed = Player.Functions.RemoveMoney('cash', bail, 'fenix-police-bail')
+    end
+
+    if removed then
+        updateCrimeRecord(Player, 0, 0, bail)
+        TriggerClientEvent('QBCore:Notify', src, 'Bạn đã đóng $' .. bail .. ' tiền bảo lãnh tại ngoại!', 'success')
+        TriggerClientEvent('fenix-police:client:bailSuccess', src)
+    else
+        TriggerClientEvent('QBCore:Notify', src, 'Không đủ $' .. bail .. ' để đóng bảo lãnh!', 'error')
+    end
+end)
+
+-- Bribe police at low wanted levels
+RegisterNetEvent('fenix-police:server:attemptBribe', function()
+    local src = source
+    if not Config.EnableBribe then return end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+
+    local cost = Config.BribeCost or 35000
+    local removed = Player.Functions.RemoveMoney('cash', cost, 'fenix-police-bribe')
+    if not removed then
+        removed = Player.Functions.RemoveMoney('bank', cost, 'fenix-police-bribe')
+    end
+
+    if not removed then
+        TriggerClientEvent('QBCore:Notify', src, 'Bạn cần $' .. cost .. ' để hối lộ cảnh sát!', 'error')
+        return
+    end
+
+    if math.random() <= (Config.BribeSuccessChance or 0.65) then
+        TriggerClientEvent('fenix-police:client:bribeResult', src, true)
+    else
+        TriggerClientEvent('fenix-police:client:bribeResult', src, false)
+    end
+end)
+
+-- Record successful escape
+RegisterNetEvent('fenix-police:server:recordEscape', function()
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if Player then
+        updateCrimeRecord(Player, 0, 1, 0)
+    end
+end)
+
+-- /crimerecord command
+if Config.EnableCrimeRecord then
+    QBCore.Commands.Add('crimerecord', 'Xem hồ sơ tiền án cá nhân', {}, false, function(source)
+        local Player = QBCore.Functions.GetPlayer(source)
+        if not Player then return end
+        local rec = Player.PlayerData.metadata['fenix_crimerecord'] or { arrests = 0, escapes = 0, totalFines = 0 }
+        TriggerClientEvent('QBCore:Notify', source,
+            string.format('Tiền án: Bị bắt %d lần | Trốn thoát %d lần | Tổng tiền phạt $%d', rec.arrests or 0, rec.escapes or 0, rec.totalFines or 0),
+            'primary', 7000)
+    end)
+end

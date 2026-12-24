@@ -359,6 +359,30 @@ Config.maxAmbientPatrols = 1
 
 -- NON-LETHAL TASER AT 1 STAR --
 Config.UseTaserAtWanted1 = true
+
+-- ARMORED SWAT / FBI TIRES --
+Config.ArmoredPoliceBulletproofTires = true
+
+-- HELICOPTER SWAT RAPPEL --
+Config.EnableHeliRappel = true
+Config.HeliRappelMinWanted = 4
+Config.HeliRappelCooldown = 35000 -- ms
+
+-- BAIL & JAILBREAK --
+Config.EnableBail = true
+Config.BailAmount = 150000
+Config.EnableJailbreak = true
+Config.JailbreakWantedLevel = 4
+
+-- BRIBE POLICE (1-2 STARS) --
+Config.EnableBribe = true
+Config.BribeMaxWanted = 2
+Config.BribeCost = 35000
+Config.BribeSuccessChance = 0.65
+Config.BribeKey = 47 -- G key
+
+-- CRIMINAL RECORD (/crimerecord) --
+Config.EnableCrimeRecord = true
 --------------------
 
 
