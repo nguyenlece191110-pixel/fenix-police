@@ -335,6 +335,9 @@ Config.EnableEscalation = true
 -- Chase cruise speed (m/s, 55.0 ~ 198 km/h) and aggressiveness (0.0 - 1.0)
 Config.policeChaseSpeed = 55.0
 Config.policeDriverAggressiveness = 0.9
+Config.policeDrivingStyle = 787004
+Config.policeRamMinWanted = 3 -- Enable ramming/PIT aggressiveness from 3+ stars
+Config.EnableUnitCoordination = true -- Units report spotted player coords to all other units & helis guide ground cars
 -- Boost PD vehicles with max engine/brakes/transmission/turbo + power/top-speed multiplier
 Config.policeVehicleSpeedBoost = true
 Config.policeVehiclePowerMultiplier = 25.0

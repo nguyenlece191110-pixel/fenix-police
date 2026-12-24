@@ -141,6 +141,9 @@ local lastHeliRappelTime = 0
 local isInCustomJail = false
 local jailbreakTriggered = false
 local lastBribeAttemptTime = 0
+local sharedTargetPos = nil
+local lastRadioReportTime = 0
+local lastInterceptRefresh = 0
 
 
 
@@ -1000,6 +1003,8 @@ AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, unitData)
                     SetPedHearingRange(officer, 120.0)
                     SetPedIdRange(officer, 150.0)
                     SetPedCombatAbility(officer, 2)
+                    SetPedCombatMovement(officer, 3) -- Will advance / flank aggressively
+                    SetPedCombatRange(officer, 2)    -- Far combat range
                     SetPedAccuracy(officer, math.random(Config.officerAccuracyMin or 15, Config.officerAccuracyMax or 35))
                     SetPedFiringPattern(officer, 0xD6FF6D61)
                     SetPedGetOutUpsideDownVehicle(officer, true)
@@ -1173,8 +1178,98 @@ end
 
 
 
+-- Helper: Share spotted player coordinates across all PD ground & air units
+local function updateSharedTargetCoordination(playerPed, wantedLevel)
+    if not Config.EnableUnitCoordination then
+        sharedTargetPos = GetEntityCoords(playerPed)
+        return
+    end
+
+    local pCoords = GetEntityCoords(playerPed)
+    local groundSpotted = false
+    local heliSpotted = false
+
+    for _, vehicleData in pairs(spawnedVehicles) do
+        for _, officer in pairs(vehicleData.officers) do
+            if DoesEntityExist(officer) and not IsPedDeadOrDying(officer, true) then
+                local dist = #(pCoords - GetEntityCoords(officer))
+                if dist <= 45.0 or (dist <= 160.0 and HasEntityClearLosToEntity(officer, playerPed, 17)) then
+                    groundSpotted = true
+                    break
+                end
+            end
+        end
+        if groundSpotted then break end
+    end
+
+    for _, vehicleData in pairs(spawnedHeliUnits) do
+        if DoesEntityExist(vehicleData.vehicle) and #(pCoords - GetEntityCoords(vehicleData.vehicle)) <= 260.0 then
+            for _, officer in pairs(vehicleData.officers) do
+                if DoesEntityExist(officer) and not IsPedDeadOrDying(officer, true) then
+                    if HasEntityClearLosToEntity(officer, playerPed, 17) or #(pCoords - GetEntityCoords(vehicleData.vehicle)) <= 140.0 then
+                        heliSpotted = true
+                        break
+                    end
+                end
+            end
+        end
+        if heliSpotted then break end
+    end
+
+    if groundSpotted or heliSpotted then
+        sharedTargetPos = pCoords
+        if heliSpotted and not groundSpotted and Config.EnableDispatchAudio then
+            local now = GetGameTimer()
+            if now - lastRadioReportTime > 20000 then
+                lastRadioReportTime = now
+                PlaySoundFrontend(-1, 'CONFIRM_BEEP', 'HUD_MINI_GAME_SOUNDSET', true)
+                notifyPlayer('Bộ đàm PD: Trực thăng đã phát hiện mục tiêu, đang dẫn đường cho xe mặt đất!', 'primary')
+            end
+        end
+    elseif not sharedTargetPos then
+        sharedTargetPos = pCoords
+    end
+end
+
+-- Helper: Drive/intercept using longrange when far (>120m) and aggressive chase when close (<=120m)
+local function taskDriverPursuit(officer, vehicle, playerPed, vehNetID, pedNetID, distance, wantedLevel)
+    local chaseSpeed = Config.policeChaseSpeed or 55.0
+    local drivingStyle = Config.policeDrivingStyle or 787004
+    local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
+    local now = GetGameTimer()
+
+    if distance > 120.0 and sharedTargetPos then
+        if taskStatus ~= 'InterceptCoord' or (now - lastInterceptRefresh > 4000) then
+            lastInterceptRefresh = now
+            TaskVehicleDriveToCoordLongrange(officer, vehicle, sharedTargetPos.x, sharedTargetPos.y, sharedTargetPos.z, chaseSpeed, drivingStyle, 15.0)
+            SetDriverAbility(officer, 1.0)
+            SetDriverAggressiveness(officer, Config.policeDriverAggressiveness or 0.9)
+            SetDriveTaskCruiseSpeed(officer, chaseSpeed)
+            SetDriveTaskMaxCruiseSpeed(officer, chaseSpeed)
+            spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'InterceptCoord'
+        end
+    else
+        if taskStatus ~= 'VehicleChase' then
+            TaskVehicleChase(officer, playerPed)
+            SetTaskVehicleChaseBehaviorFlag(officer, 8, true) -- Boxing and PIT
+            if wantedLevel >= (Config.policeRamMinWanted or 3) then
+                SetTaskVehicleChaseBehaviorFlag(officer, 32, true) -- Ramming at 3+ stars
+            end
+            SetTaskVehicleChaseIdealPursuitDistance(officer, 8.0)
+            SetDriverAbility(officer, 1.0)
+            SetDriverAggressiveness(officer, Config.policeDriverAggressiveness or 0.9)
+            SetDriveTaskCruiseSpeed(officer, chaseSpeed)
+            SetDriveTaskMaxCruiseSpeed(officer, chaseSpeed)
+            spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'VehicleChase'
+        else
+            SetDriveTaskCruiseSpeed(officer, chaseSpeed)
+            SetDriveTaskMaxCruiseSpeed(officer, chaseSpeed)
+        end
+    end
+end
+
 -- Function to handle police foot chase and vehicle retrieval
-local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
+local function handleChaseBehavior(vehicleData, playerPed, vehNetID, wantedLevel)
     local playerCoords = GetEntityCoords(playerPed)
     local vehicle = vehicleData.vehicle
     if not DoesEntityExist(vehicle) or vehicle == 0 then
@@ -1212,18 +1307,7 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                 -- Player is in a vehicle
                 if IsPedInAnyVehicle(officer, false) then
                     if GetPedInVehicleSeat(GetVehiclePedIsIn(officer, false), -1) == officer then 
-                        local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
-                        if taskStatus ~= 'VehicleChase' then  
-                            local chaseSpeed = Config.policeChaseSpeed or 55.0
-                            TaskVehicleChase(officer, playerPed)
-                            SetTaskVehicleChaseBehaviorFlag(officer, 8, true) -- Turn on boxing and PIT behavior
-                            SetTaskVehicleChaseIdealPursuitDistance(officer, 10.0)
-                            SetDriverAbility(officer, 1.0)
-                            SetDriverAggressiveness(officer, Config.policeDriverAggressiveness or 0.9)
-                            SetDriveTaskCruiseSpeed(officer, chaseSpeed)
-                            SetDriveTaskMaxCruiseSpeed(officer, chaseSpeed)
-                            spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'VehicleChase'
-                        end
+                        taskDriverPursuit(officer, vehicle, playerPed, vehNetID, pedNetID, distance, wantedLevel or 1)
                     else
                         local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                         if taskStatus ~= 'CombatPed' then  
@@ -1246,18 +1330,7 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                 if distance > Config.footChaseDistance then
                     if IsPedInAnyVehicle(officer, false) then
                         if GetPedInVehicleSeat(GetVehiclePedIsIn(officer, false), -1) == officer then 
-                            local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
-                            if taskStatus ~= 'VehicleChase' then  
-                                local chaseSpeed = Config.policeChaseSpeed or 55.0
-                                TaskVehicleChase(officer, playerPed)
-                                SetTaskVehicleChaseBehaviorFlag(officer, 8, true)
-                                SetTaskVehicleChaseIdealPursuitDistance(officer, 10.0)
-                                SetDriverAbility(officer, 1.0)
-                                SetDriverAggressiveness(officer, Config.policeDriverAggressiveness or 0.9)
-                                SetDriveTaskCruiseSpeed(officer, chaseSpeed)
-                                SetDriveTaskMaxCruiseSpeed(officer, chaseSpeed)
-                                spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'VehicleChase'
-                            end
+                            taskDriverPursuit(officer, vehicle, playerPed, vehNetID, pedNetID, distance, wantedLevel or 1)
                         else
                             local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                             if taskStatus ~= 'CombatPed' then  
@@ -1268,6 +1341,7 @@ local function handleChaseBehavior(vehicleData, playerPed, vehNetID)
                     else
                         local taskStatus = spawnedVehicles[vehNetID].officerTasks[pedNetID]
                         if taskStatus ~= 'CombatPed' then
+                            SetPedCombatMovement(officer, 3)
                             TaskCombatPed(officer, playerPed, 0, 16)
                             spawnedVehicles[vehNetID].officerTasks[pedNetID] = 'CombatPed'
                         end
@@ -2979,12 +3053,13 @@ Citizen.CreateThread(function()
                 trySpawnRoadblock(playerPed, wantedLevel)
                 handlePoliceBoats(playerPed, wantedLevel)
                 handleK9Units(playerPed, wantedLevel)
+                updateSharedTargetCoordination(playerPed, wantedLevel)
                 checkDeadPeds() -- Check for dead peds
                 handleDeadPeds() -- Handle the deletion of dead peds.
                 handleFarPeds() -- Handle the deletion of far peds. 
 
                 for vehNetID, vehicleData in pairs(spawnedVehicles) do
-                    handleChaseBehavior(vehicleData, playerPed, vehNetID) -- Handles starting foot pursuits, or getting back into vehicles
+                    handleChaseBehavior(vehicleData, playerPed, vehNetID, wantedLevel) -- Handles starting foot pursuits, or getting back into vehicles
                 end
 
                 for vehNetID, vehicleData in pairs(spawnedHeliUnits) do
@@ -3043,6 +3118,7 @@ Citizen.CreateThread(function()
             lastVehiclePlate = nil
             lastVehicleColors = nil
             copsKilledDuringChase = 0
+            sharedTargetPos = nil
             isSurrendering = false
             arrestProcessed = false
 
