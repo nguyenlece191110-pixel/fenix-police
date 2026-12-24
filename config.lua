@@ -360,8 +360,9 @@ Config.maxAmbientPatrols = 1
 -- NON-LETHAL TASER AT 1 STAR --
 Config.UseTaserAtWanted1 = true
 
--- ARMORED SWAT / FBI TIRES --
+-- ARMORED SWAT / FBI TIRES & VISUAL POLISH --
 Config.ArmoredPoliceBulletproofTires = true
+Config.PoliceVisualPolish = true -- Clean cars (0 dirt) + crisp Xenon headlights
 
 -- HELICOPTER SWAT RAPPEL --
 Config.EnableHeliRappel = true
@@ -510,13 +511,19 @@ Config.ZoneEnum = {
 -- secondaryWeaponGroup corresponds to the weapon table you'd like the 
 Config.vehiclesByRegion = {
     losSantos = {
-        { model = 'police', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'patrol' },
-        { model = 'police2', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'patrol'  },
-        { model = 'police3', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 1, minPeds = 2, maxPeds = 3, loadout = 'patrol'  },
+        { model = 'police', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'patrol' },
+        { model = 'police2', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'patrol'  },
+        { model = 'police3', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'patrol'  },
+        { model = 'polimpaler5', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 4, minPeds = 2, maxPeds = 3, loadout = 'patrol' },
+        { model = 'polgreenwood', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'patrol' },
+        { model = 'polgauntlet', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 2, spawnChance = 5, minPeds = 2, maxPeds = 2, loadout = 'patrol' },
+        { model = 'poldominator10', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 2, spawnChance = 4, minPeds = 2, maxPeds = 2, loadout = 'patrol' },
+        { model = 'polcoquette', peds = {'S_M_M_CIASec_01'}, wantedLevel = 3, spawnChance = 5, minPeds = 2, maxPeds = 2, loadout = 'undercover' },
         { model = 'police4', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'undercover'  },
         { model = 'policet', peds = {'s_m_y_cop_01', 's_f_y_cop_01'}, wantedLevel = 3, spawnChance = 1, minPeds = 2, maxPeds = 3, loadout = 'patrol' },
-        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
+        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
         { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, minPeds = 3, maxPeds = 4, loadout = 'riot' },
+        { model = 'kuruma2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 4, spawnChance = 6, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
         { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
         { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 3, maxPeds = 4, loadout = 'fbi' },
         
@@ -525,8 +532,12 @@ Config.vehiclesByRegion = {
         { model = 'policeb', peds = {'S_M_Y_HwayCop_01'}, wantedLevel = 1, spawnChance = 1, numPeds = 1, loadout = 'bike' },
         { model = 'sheriff', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
         { model = 'sheriff2', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'poldorado', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 4, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'polterminus', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 2, spawnChance = 4, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'polgauntlet', peds = {'S_M_Y_HwayCop_01'}, wantedLevel = 2, spawnChance = 4, minPeds = 2, maxPeds = 2, loadout = 'patrol' },
         { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
         { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, minPeds = 3, maxPeds = 4, loadout = 'riot' },
+        { model = 'kuruma2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 4, spawnChance = 6, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
         { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
         { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 3, maxPeds = 4, loadout = 'fbi' },
     },
@@ -534,8 +545,12 @@ Config.vehiclesByRegion = {
         { model = 'policeb', peds = {'S_M_Y_HwayCop_01'}, wantedLevel = 1, spawnChance = 1, numPeds = 1, loadout = 'bike' },
         { model = 'sheriff', peds = {'s_m_y_sheriff_01', 's_m_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
         { model = 'sheriff2', peds = {'s_m_y_sheriff_01', 's_m_y_sheriff_01'}, wantedLevel = 1, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'poldorado', peds = {'s_m_y_sheriff_01', 's_m_y_sheriff_01'}, wantedLevel = 1, spawnChance = 4, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'polterminus', peds = {'s_m_y_sheriff_01', 's_m_y_sheriff_01'}, wantedLevel = 2, spawnChance = 4, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'polgauntlet', peds = {'S_M_Y_HwayCop_01'}, wantedLevel = 2, spawnChance = 4, minPeds = 2, maxPeds = 2, loadout = 'patrol' },
         { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
         { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, minPeds = 3, maxPeds = 4, loadout = 'riot' },
+        { model = 'kuruma2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 4, spawnChance = 6, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
         { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
         { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 3, maxPeds = 4, loadout = 'fbi' },
     },
@@ -543,10 +558,14 @@ Config.vehiclesByRegion = {
         { model = 'policeb', peds = {'S_M_Y_HwayCop_01'}, wantedLevel = 1, spawnChance = 2, numPeds = 1, loadout = 'bike' },
         { model = 'sheriff', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
         { model = 'sheriff2', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
-        { model = 'pranger', peds = { 's_m_y_ranger_01', 's_f_y_ranger_01'}, wantedLevel = 1, spawnChance = 8, minPeds = 2, maxPeds = 3, loadout = 'ranger' },
+        { model = 'pranger', peds = { 's_m_y_ranger_01', 's_f_y_ranger_01'}, wantedLevel = 1, spawnChance = 6, minPeds = 2, maxPeds = 3, loadout = 'ranger' },
+        { model = 'poldorado', peds = {'s_m_y_sheriff_01', 's_f_y_sheriff_01'}, wantedLevel = 1, spawnChance = 4, minPeds = 2, maxPeds = 3, loadout = 'sheriff' },
+        { model = 'polterminus', peds = {'s_m_y_ranger_01', 's_f_y_ranger_01'}, wantedLevel = 2, spawnChance = 4, minPeds = 2, maxPeds = 3, loadout = 'ranger' },
+        { model = 'polgauntlet', peds = {'S_M_Y_HwayCop_01'}, wantedLevel = 2, spawnChance = 4, minPeds = 2, maxPeds = 2, loadout = 'patrol' },
         { model = 'police4', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 2, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
-        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 4, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
+        { model = 'police3', peds = {'S_M_M_CIASec_01'}, wantedLevel = 2, spawnChance = 3, minPeds = 2, maxPeds = 3, loadout = 'undercover' },
         { model = 'riot', peds = {'S_M_Y_Swat_01'}, wantedLevel = 3, spawnChance = 10, minPeds = 3, maxPeds = 4, loadout = 'riot' },
+        { model = 'kuruma2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 4, spawnChance = 6, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
         { model = 'fbi', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 2, maxPeds = 3, loadout = 'fbi' },
         { model = 'fbi2', peds = {'S_M_M_FIBSec_01'}, wantedLevel = 5, spawnChance = 15, minPeds = 3, maxPeds = 4, loadout = 'fbi' },
     }

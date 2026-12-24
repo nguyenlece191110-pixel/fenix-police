@@ -185,7 +185,7 @@ end
 -- GROUND UNIT FUNCTIONS --
 
 -- Function to select a random vehicle and its peds based on wanted level and spawn chance
-local function getRandomVehicle(region, currentWantedLevel, copsKilled)
+local function getRandomVehicle(region, currentWantedLevel, copsKilled, dlcSupport)
     local regionVehicles = Config.vehiclesByRegion[region]
     if not regionVehicles then
         return nil
@@ -196,10 +196,10 @@ local function getRandomVehicle(region, currentWantedLevel, copsKilled)
 
     -- Loop through each vehicle in the table returned by region.
     for _, vehicle in ipairs(regionVehicles) do
-        -- Check if the vehicle is applicable at the current wanted level and skip it if not.
-        if currentWantedLevel >= vehicle.wantedLevel then
+        local isSupported = (not dlcSupport) or (dlcSupport[vehicle.model] ~= false)
+        if isSupported and currentWantedLevel >= vehicle.wantedLevel then
             local chance = vehicle.spawnChance
-            if escalate and (vehicle.model == 'riot' or vehicle.model == 'fbi' or vehicle.model == 'fbi2') then
+            if escalate and (vehicle.model == 'riot' or vehicle.model == 'fbi' or vehicle.model == 'fbi2' or vehicle.model == 'kuruma2') then
                 chance = chance * 2
             end
             for _ = 1, chance do
@@ -255,10 +255,10 @@ end
 
 -- GROUND UNITS --
 RegisterNetEvent('spawnPoliceUnitNet')
-AddEventHandler('spawnPoliceUnitNet', function(wantedLevel, playerCoords, regionCode, spawnPoint, spawnHeading, copsKilled)
+AddEventHandler('spawnPoliceUnitNet', function(wantedLevel, playerCoords, regionCode, spawnPoint, spawnHeading, copsKilled, dlcSupport)
     local src = source
 
-    local selectedEntry = getRandomVehicle(regionCode, wantedLevel, copsKilled)
+    local selectedEntry = getRandomVehicle(regionCode, wantedLevel, copsKilled, dlcSupport)
     if not selectedEntry then
         if Config.isDebug then print('No suitable vehicle found for the given wanted level.') end
         TriggerClientEvent('spawnPoliceUnitNetResponse', src, nil, nil)

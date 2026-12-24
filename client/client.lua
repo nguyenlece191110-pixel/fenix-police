@@ -912,7 +912,17 @@ local function spawnPoliceUnitNet(wantedLevel)
         return
     end
 
-    TriggerServerEvent('spawnPoliceUnitNet', wantedLevel, playerCoords, regionCode, spawnPoint, spawnHeading, copsKilledDuringChase)
+    local dlcSupport = {
+        polgauntlet = IsModelInCdimage(`polgauntlet`),
+        polcoquette = IsModelInCdimage(`polcoquette`),
+        polimpaler5 = IsModelInCdimage(`polimpaler5`),
+        poldominator10 = IsModelInCdimage(`poldominator10`),
+        poldorado = IsModelInCdimage(`poldorado`),
+        polterminus = IsModelInCdimage(`polterminus`),
+        polgreenwood = IsModelInCdimage(`polgreenwood`),
+    }
+
+    TriggerServerEvent('spawnPoliceUnitNet', wantedLevel, playerCoords, regionCode, spawnPoint, spawnHeading, copsKilledDuringChase, dlcSupport)
 
 end
 
@@ -955,8 +965,14 @@ AddEventHandler('spawnPoliceUnitNetResponse', function(vehNetID, unitData)
                 ModifyVehicleTopSpeed(vehicle, Config.policeVehicleTopSpeedMultiplier or 15.0)
             end
 
+            if Config.PoliceVisualPolish then
+                SetVehicleDirtLevel(vehicle, 0.0)
+                SetVehicleModKit(vehicle, 0)
+                ToggleVehicleMod(vehicle, 22, true) -- Crisp Xenon headlights
+            end
+
             local vehModel = GetEntityModel(vehicle)
-            if Config.ArmoredPoliceBulletproofTires and (vehModel == `riot` or vehModel == `fbi` or vehModel == `fbi2`) then
+            if Config.ArmoredPoliceBulletproofTires and (vehModel == `riot` or vehModel == `fbi` or vehModel == `fbi2` or vehModel == `kuruma2`) then
                 SetVehicleTyresCanBurst(vehicle, false)
             end
 
